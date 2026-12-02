@@ -9,7 +9,8 @@ import {
   Phone, 
   Mail, 
   Check, 
-  RefreshCw 
+  RefreshCw,
+  Globe
 } from 'lucide-react';
 import { bookingService } from '../../services/bookingService';
 import { tourService } from '../../services/tourService';
@@ -37,133 +38,82 @@ export const VendorBookingManagementPage: React.FC = () => {
   const [selectedRefundBooking, setSelectedRefundBooking] = useState<Booking | null>(null);
   const [refundPercent, setRefundPercent] = useState<number>(100);
   const [refundSuccessMsg, setRefundSuccessMsg] = useState<string | null>(null);
+  const [processingRefund, setProcessingRefund] = useState(false);
+
+  const getEffectivePaid = (b: Booking): number => {
+    if (b.paidAmount !== undefined && b.paidAmount !== null) {
+      return Math.max(0, Number(b.paidAmount));
+    }
+    if (b.status === 'PENDING') return 0;
+    if (b.status === 'DEPOSITED') {
+      return b.depositAmount && b.depositAmount > 0 ? b.depositAmount : Math.round((b.totalPrice || 0) * 0.3);
+    }
+    if (b.status === 'CANCELLED' || b.status === 'REFUNDED') return 0;
+    return b.totalPrice || 0;
+  };
 
   useEffect(() => {
     fetchBookings();
   }, []);
 
-  const applyStatusOverrides = (bookingList: Booking[]): Booking[] => {
-    try {
-      const savedStatusesStr = localStorage.getItem('vendor_booking_statuses');
-      if (savedStatusesStr) {
-        const savedStatuses: Record<number, string> = JSON.parse(savedStatusesStr);
-        return bookingList.map((b) => {
-          // Ưu tiên trạng thái thực từ Backend khi đơn đã vào vòng đời Check-in / Hoàn thành / Hủy
-          if (
-            savedStatuses[b.id] &&
-            b.status !== 'CHECKED_IN' &&
-            b.status !== 'COMPLETED' &&
-            b.status !== 'CANCELLED'
-          ) {
-            return { ...b, status: savedStatuses[b.id] as any };
-          }
-          return b;
-        });
-      }
-    } catch (e) {
-      console.error(e);
-    }
-    return bookingList;
-  };
-
   const fetchBookings = async () => {
     setLoading(true);
-    const savedUserStr = localStorage.getItem('user');
-    const currentUser = savedUserStr ? JSON.parse(savedUserStr) : null;
-    const isDemoVendor = currentUser?.email === 'vendor@smarttravel.com';
-
     try {
       const [toursRes, res] = await Promise.all([
         tourService.getMyTours(),
         bookingService.getVendorBookings(),
       ]);
       const myTourIds = new Set((toursRes.data || []).map((t: Tour) => t.id));
-
-      let rawList: Booking[] = (res.success && res.data && res.data.length > 0) ? res.data : [];
-      if (rawList.length === 0 && isDemoVendor) {
-        const fallbackRes = await bookingService.getMyBookings();
-        if (fallbackRes.success && fallbackRes.data) {
-          rawList = fallbackRes.data;
-        }
-      }
-
-      // Chỉ dùng dữ liệu localStorage dự phòng khi API Backend không trả về đơn nào
-      if (rawList.length === 0) {
-        try {
-          const localStr = localStorage.getItem('user_created_bookings');
-          if (localStr) {
-            rawList = JSON.parse(localStr);
-          }
-        } catch (e) {
-          console.error('Lỗi đọc user_created_bookings:', e);
-        }
-      }
-
-      // Giới hạn chỉ hiển thị các đơn đặt tour thuộc chính danh mục tour của vendor này
-      rawList = rawList.filter((b) => b.tourId && myTourIds.has(b.tourId));
-      setBookings(applyStatusOverrides(rawList));
+      const rawList: Booking[] = res.success && Array.isArray(res.data) ? res.data : [];
+      setBookings(rawList.filter((b) => !myTourIds.size || (b.tourId && myTourIds.has(b.tourId))));
     } catch (err) {
-      if (isDemoVendor) {
-        try {
-          const fallbackRes = await bookingService.getMyBookings();
-          let list = (fallbackRes.success && fallbackRes.data) ? fallbackRes.data : [];
-          try {
-            const localStr = localStorage.getItem('user_created_bookings');
-            if (localStr) {
-              const localBookings: Booking[] = JSON.parse(localStr);
-              const existingCodes = new Set(list.map((b) => b.bookingCode));
-              for (const lb of localBookings) {
-                if (!existingCodes.has(lb.bookingCode)) {
-                  list.unshift(lb);
-                  existingCodes.add(lb.bookingCode);
-                }
-              }
-            }
-          } catch (_) {}
-          setBookings(applyStatusOverrides(list));
-        } catch (_) {}
-      } else {
-        setBookings([]);
-      }
+      console.error('Lỗi tải danh sách đơn đặt tour của Vendor:', err);
+      setBookings([]);
     } finally {
       setLoading(false);
     }
   };
 
-  const syncLocalBookingCache = (bookingId: number, updated: Partial<Booking>) => {
+  const updateLocalBooking = (bookingId: number, updated: Partial<Booking>) => {
     setBookings((prev) =>
       prev.map((b) => (b.id === bookingId ? { ...b, ...updated } : b))
     );
-    try {
-      const savedStatusesStr = localStorage.getItem('vendor_booking_statuses');
-      const savedStatuses: Record<number, string> = savedStatusesStr ? JSON.parse(savedStatusesStr) : {};
-      if (updated.status) {
-        savedStatuses[bookingId] = updated.status;
-        localStorage.setItem('vendor_booking_statuses', JSON.stringify(savedStatuses));
-      }
-    } catch (e) {
-      console.error('Lỗi lưu localStorage:', e);
-    }
-    try {
-      const localStr = localStorage.getItem('user_created_bookings');
-      if (localStr) {
-        const localList: Booking[] = JSON.parse(localStr);
-        const updatedList = localList.map((b) => (b.id === bookingId ? { ...b, ...updated } : b));
-        localStorage.setItem('user_created_bookings', JSON.stringify(updatedList));
-      }
-    } catch (e) {
-      console.error('Lỗi cập nhật user_created_bookings:', e);
-    }
   };
 
   const handleUpdateStatus = async (bookingId: number, newStatus: any) => {
     try {
       const res = await bookingService.updateBookingStatus(bookingId, newStatus);
-      syncLocalBookingCache(bookingId, res?.data || { status: newStatus });
+      updateLocalBooking(bookingId, res?.data || { status: newStatus });
     } catch (err: any) {
       const msg = err?.response?.data?.message || 'Không thể cập nhật trạng thái đơn đặt tour.';
       alert(msg);
       console.error('Lỗi khi gửi API cập nhật trạng thái:', err);
+    }
+  };
+
+  const handleProcessRefund = async () => {
+    if (!selectedRefundBooking || processingRefund) return;
+    const paidBase = getEffectivePaid(selectedRefundBooking);
+    const refundAmt = Math.round((paidBase * refundPercent) / 100);
+    setProcessingRefund(true);
+    try {
+      const res = await bookingService.refundBooking(selectedRefundBooking.id, refundPercent);
+      updateLocalBooking(selectedRefundBooking.id, res?.data || {
+        status: 'REFUNDED',
+        paidAmount: paidBase,
+        refundedAmount: refundAmt,
+      });
+      setRefundSuccessMsg(
+        `Đã xác nhận hoàn tiền thành công ${refundAmt.toLocaleString('vi-VN')} đ (${refundPercent}% của ${paidBase.toLocaleString('vi-VN')} đ thực thu) và gửi email thông báo cho khách hàng!`
+      );
+      setTimeout(() => {
+        setSelectedRefundBooking(null);
+        setRefundSuccessMsg(null);
+      }, 2200);
+    } catch (err: any) {
+      alert(err?.response?.data?.message || 'Không thể xử lý hoàn tiền lúc này.');
+    } finally {
+      setProcessingRefund(false);
     }
   };
 
@@ -176,7 +126,7 @@ export const VendorBookingManagementPage: React.FC = () => {
         status: 'CHECKED_IN' as const,
         remainingAmount: collectRemainingDeposit ? 0 : booking.remainingAmount,
       };
-      syncLocalBookingCache(booking.id, updated);
+      updateLocalBooking(booking.id, updated);
       return true;
     } catch (err: any) {
       const msg = err?.response?.data?.message || 'Không thể Check-in đơn đặt tour này.';
@@ -395,8 +345,8 @@ export const VendorBookingManagementPage: React.FC = () => {
                     className="h-20 w-24 object-cover rounded-2xl border border-slate-200 flex-shrink-0"
                   />
                   <div className="space-y-1.5">
-                    <div className="flex items-center gap-2">
-                      <span className="bg-white text-[#0F172A] text-[11px] font-black px-2.5 py-0.5 rounded-lg tracking-wider">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="bg-slate-100 text-[#0F172A] text-[11px] font-black px-2.5 py-0.5 rounded-lg tracking-wider font-mono">
                         {b.bookingCode}
                       </span>
                       <span
@@ -425,11 +375,26 @@ export const VendorBookingManagementPage: React.FC = () => {
                           : b.status === 'COMPLETED'
                           ? 'ĐÃ HOÀN THÀNH TOUR'
                           : b.status === 'CANCELLED'
-                          ? 'ĐÃ HỦY (CHỜ HOÀN TIỀN)'
+                          ? getEffectivePaid(b) > 0
+                            ? 'ĐÃ HỦY (ĐỐI SOÁT HOÀN TIỀN)'
+                            : 'ĐÃ HỦY (CHƯA THANH TOÁN)'
                           : (b.status as string) === 'REFUNDED'
                           ? 'ĐÃ HOÀN TIỀN'
                           : 'CHỜ THANH TOÁN'}
                       </span>
+
+                      {/* LỖI-02: Nhãn phân biệt rõ đơn Ủy quyền Visa vs Tự túc Visa */}
+                      {b.visaOptIn ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-lg bg-indigo-100 text-indigo-800 border border-indigo-200">
+                          <Globe className="h-3 w-3" />
+                          ỦY QUYỀN VISA{b.visaFee && b.visaFee > 0 ? ` (+${b.visaFee.toLocaleString('vi-VN')} đ)` : ''}
+                        </span>
+                      ) : b.requiresVisa ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-300">
+                          <Globe className="h-3 w-3" />
+                          TỰ TÚC VISA
+                        </span>
+                      ) : null}
                     </div>
 
                     <h4 className="text-sm font-black text-slate-900 line-clamp-1">{b.tourTitle}</h4>
@@ -461,6 +426,21 @@ export const VendorBookingManagementPage: React.FC = () => {
                       <div className="text-[11px] text-amber-700 font-bold space-y-0.5 mt-0.5">
                         <div>Đã cọc 30%: {(b.depositAmount || Math.round(b.totalPrice * 0.3)).toLocaleString('vi-VN')} đ</div>
                         <div className="text-rose-600 font-extrabold">Còn nợ: {(b.remainingAmount || (b.totalPrice - Math.round(b.totalPrice * 0.3))).toLocaleString('vi-VN')} đ</div>
+                      </div>
+                    )}
+                    {(b.status === 'CANCELLED' || (b.status as string) === 'REFUNDED') && (
+                      <div className="text-[11px] font-semibold space-y-0.5 mt-0.5">
+                        <div className="text-slate-600">
+                          Đã thu: <strong className="text-slate-900">{getEffectivePaid(b).toLocaleString('vi-VN')} đ</strong>
+                        </div>
+                        <div className="text-emerald-700">
+                          Đã hoàn: <strong>{(b.refundedAmount || 0).toLocaleString('vi-VN')} đ</strong>
+                        </div>
+                        {Math.max(0, getEffectivePaid(b) - (b.refundedAmount || 0)) > 0 && (
+                          <div className="text-amber-700 font-bold">
+                            Giữ lại sổ sách: {Math.max(0, getEffectivePaid(b) - (b.refundedAmount || 0)).toLocaleString('vi-VN')} đ
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -504,14 +484,14 @@ export const VendorBookingManagementPage: React.FC = () => {
                       </button>
                     )}
 
-                    {b.status === 'CANCELLED' && (
+                    {b.status === 'CANCELLED' && getEffectivePaid(b) > 0 && (
                       <button
                         onClick={() => {
                           setSelectedRefundBooking(b);
                           setRefundPercent(100);
                           setRefundSuccessMsg(null);
                         }}
-                        className="flex items-center gap-1.5 rounded-xl bg-rose-600 text-white px-3 py-2 text-xs font-bold hover:bg-rose-500 transition shadow-sm"
+                        className="flex items-center gap-1.5 rounded-xl bg-rose-600 text-white px-3 py-2 text-xs font-bold hover:bg-rose-500 transition shadow-sm cursor-pointer"
                         title="Xử lý hoàn tiền cho khách"
                       >
                         <RefreshCw className="h-3.5 w-3.5" /> Xử Lý Hoàn Tiền
@@ -642,15 +622,19 @@ export const VendorBookingManagementPage: React.FC = () => {
               <p className="font-medium">
                 Khách hàng: <strong>{selectedRefundBooking.contactName || selectedRefundBooking.userName}</strong> ({selectedRefundBooking.contactPhone})
               </p>
-              <p className="font-extrabold text-base text-slate-900 pt-1">
-                Tổng giá trị đơn: <span className="text-rose-600">{(selectedRefundBooking.totalPrice || 0).toLocaleString('vi-VN')} đ</span>
+              <p className="font-medium text-slate-700 pt-1">
+                Tổng giá trị đơn ban đầu: <strong>{(selectedRefundBooking.totalPrice || 0).toLocaleString('vi-VN')} đ</strong>
+              </p>
+              <p className="font-extrabold text-base text-slate-900">
+                Số tiền khách đã thực thanh toán:{' '}
+                <span className="text-rose-600">{getEffectivePaid(selectedRefundBooking).toLocaleString('vi-VN')} đ</span>
               </p>
             </div>
 
             {/* Select Refund Percentage based on cancellation policy */}
             <div className="space-y-2">
               <label className="block text-xs font-extrabold text-slate-700">
-                Chọn Chính Sách / Tỷ Lệ Hoàn Tiền:
+                Chọn Chính Sách / Tỷ Lệ Hoàn Tiền (tính trên số tiền thực thu):
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {[
@@ -676,15 +660,23 @@ export const VendorBookingManagementPage: React.FC = () => {
             </div>
 
             {/* Calculated Refund Amount */}
-            <div className="bg-white text-[#0F172A] p-4 rounded-2xl flex items-center justify-between">
+            <div className="bg-slate-50 border border-slate-200 text-[#0F172A] p-4 rounded-2xl flex items-center justify-between">
               <div>
                 <span className="text-[11px] text-[#526071] uppercase font-bold tracking-wider">Số tiền hoàn trả du khách</span>
                 <div className="text-2xl font-black text-emerald-700">
-                  {Math.round(((selectedRefundBooking.totalPrice || 0) * refundPercent) / 100).toLocaleString('vi-VN')} đ
+                  {Math.round((getEffectivePaid(selectedRefundBooking) * refundPercent) / 100).toLocaleString('vi-VN')} đ
+                </div>
+                <div className="text-[11px] text-amber-700 font-semibold mt-0.5">
+                  Giữ lại trên sổ sách:{' '}
+                  {(
+                    getEffectivePaid(selectedRefundBooking) -
+                    Math.round((getEffectivePaid(selectedRefundBooking) * refundPercent) / 100)
+                  ).toLocaleString('vi-VN')}{' '}
+                  đ
                 </div>
               </div>
               <span className="bg-emerald-500/20 text-emerald-700 text-xs font-black px-3 py-1 rounded-xl">
-                {refundPercent}% Giá trị
+                {refundPercent}% Thực thu
               </span>
             </div>
 
@@ -697,28 +689,19 @@ export const VendorBookingManagementPage: React.FC = () => {
               <div className="flex items-center gap-3 pt-2">
                 <button
                   type="button"
+                  disabled={processingRefund}
                   onClick={() => setSelectedRefundBooking(null)}
-                  className="w-1/3 py-3 rounded-2xl border border-slate-200 text-slate-600 font-bold text-xs hover:bg-slate-50"
+                  className="w-1/3 py-3 rounded-2xl border border-slate-200 text-slate-600 font-bold text-xs hover:bg-slate-50 disabled:opacity-50"
                 >
                   Hủy Bỏ
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    handleUpdateStatus(selectedRefundBooking.id, 'REFUNDED' as any);
-                    setRefundSuccessMsg(
-                      `Đã xác nhận hoàn tiền thành công ${Math.round(
-                        ((selectedRefundBooking.totalPrice || 0) * refundPercent) / 100
-                      ).toLocaleString('vi-VN')} đ cho khách hàng!`
-                    );
-                    setTimeout(() => {
-                      setSelectedRefundBooking(null);
-                      setRefundSuccessMsg(null);
-                    }, 2000);
-                  }}
-                  className="w-2/3 py-3 rounded-2xl bg-rose-600 text-white font-extrabold text-xs shadow-lg shadow-rose-900/20 hover:bg-rose-500 transition"
+                  disabled={processingRefund}
+                  onClick={handleProcessRefund}
+                  className="w-2/3 py-3 rounded-2xl bg-rose-600 text-white font-extrabold text-xs shadow-lg shadow-rose-900/20 hover:bg-rose-500 transition disabled:opacity-50 cursor-pointer"
                 >
-                  Xác Nhận Đã Chuyển Tiền Hoàn
+                  {processingRefund ? 'Đang xử lý hoàn tiền...' : 'Xác Nhận Hoàn Tiền & Ghi Sổ Sách'}
                 </button>
               </div>
             )}

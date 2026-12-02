@@ -51,6 +51,11 @@ public class BookingResponse {
     private Boolean isDeposit;
     private BigDecimal depositAmount;
     private BigDecimal remainingAmount;
+    private BigDecimal paidAmount;
+    private BigDecimal refundedAmount;
+    private Boolean hiddenByCustomer;
+    private LocalDateTime cancelledAt;
+    private String cancellationReason;
     private String notes;
     private Boolean requiresVisa;
     private Boolean visaOptIn;

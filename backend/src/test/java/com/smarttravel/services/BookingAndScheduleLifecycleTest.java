@@ -182,18 +182,126 @@ class BookingAndScheduleLifecycleTest {
                 .build();
         paidBooking.setId(1L);
 
+        when(userRepository.findByEmail("cust@test.com")).thenReturn(Optional.of(customer));
         when(bookingRepository.findById(1L)).thenReturn(Optional.of(paidBooking));
         when(bookingRepository.save(any(Booking.class))).thenAnswer(inv -> inv.getArgument(0));
         when(visaRequirementRepository.existsByTourId(100L)).thenReturn(false);
 
+        // Stranger cannot cancel someone else's booking (LỖI-04)
+        User stranger = User.builder().email("stranger@test.com").fullName("Người lạ").roles(Set.of(new Role(1L, RoleEnum.ROLE_USER))).build();
+        stranger.setId(999L);
+        when(userRepository.findByEmail("stranger@test.com")).thenReturn(Optional.of(stranger));
+        assertThrows(ForbiddenException.class, () -> bookingService.cancelBooking(1L, "stranger@test.com"));
+
         BookingResponse res = bookingService.cancelBooking(1L, "cust@test.com");
         assertEquals(BookingStatus.CANCELLED, res.getStatus());
+        assertEquals(new BigDecimal("8100000"), res.getPaidAmount());
+        assertEquals(BigDecimal.ZERO, res.getRefundedAmount());
         assertEquals(23, domesticTour.getRemainingSeats());
         assertEquals(2, openSchedule.getBookedCount());
+        verify(emailService).sendBookingCancellationOrRefundEmail(eq(paidBooking), eq(new BigDecimal("8100000")), eq(BigDecimal.ZERO), anyString(), eq(false));
 
         // Cannot cancel once CHECKED_IN
         paidBooking.setStatus(BookingStatus.CHECKED_IN);
         assertThrows(BadRequestException.class, () -> bookingService.cancelBooking(1L, "cust@test.com"));
+    }
+
+    @Test
+    void bugFixes_reusePending_softHide_depositLedger_andStrictDepositHistory() {
+        // LỖI-01: Reuse recent PENDING booking instead of creating duplicate
+        Booking existingPending = Booking.builder()
+                .bookingCode("BK-REUSE1")
+                .user(customer)
+                .tour(domesticTour)
+                .tourSchedule(openSchedule)
+                .departureDate(openSchedule.getStartDate())
+                .numberOfAdults(1)
+                .numberOfChildren(0)
+                .status(BookingStatus.PENDING)
+                .build();
+        existingPending.setId(77L);
+        existingPending.setCreatedAt(LocalDateTime.now().minusMinutes(2));
+
+        BookingCreateRequest req = new BookingCreateRequest();
+        req.setTourId(100L);
+        req.setTourScheduleId(500L);
+        req.setNumberOfAdults(2);
+        req.setNumberOfChildren(0);
+        req.setDepartureDate(openSchedule.getStartDate());
+
+        when(userRepository.findByEmail("cust@test.com")).thenReturn(Optional.of(customer));
+        when(tourRepository.findById(100L)).thenReturn(Optional.of(domesticTour));
+        when(tourScheduleRepository.findById(500L)).thenReturn(Optional.of(openSchedule));
+        when(visaRequirementRepository.existsByTourId(100L)).thenReturn(false);
+        when(bookingRepository.findByUserIdAndTourIdAndStatusOrderByCreatedAtDesc(10L, 100L, BookingStatus.PENDING))
+                .thenReturn(List.of(existingPending));
+        when(bookingRepository.save(any(Booking.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        BookingResponse reused = bookingService.createBooking(req, "cust@test.com");
+        assertEquals(77L, reused.getId());
+        assertEquals("BK-REUSE1", reused.getBookingCode());
+        assertEquals(2, reused.getNumberOfAdults());
+
+        // LỖI-05: Soft-hide allowed for CANCELLED/COMPLETED, blocked for PAID
+        existingPending.setStatus(BookingStatus.PAID);
+        when(bookingRepository.findById(77L)).thenReturn(Optional.of(existingPending));
+        assertThrows(BadRequestException.class, () -> bookingService.hideBookingForCustomer(77L, "cust@test.com"));
+
+        existingPending.setStatus(BookingStatus.CANCELLED);
+        BookingResponse hidden = bookingService.hideBookingForCustomer(77L, "cust@test.com");
+        assertTrue(Boolean.TRUE.equals(hidden.getHiddenByCustomer()));
+
+        // LỖI-06: Cancelled deposited order retains deposit in recognized revenue; partial refund deducts refunded amount
+        Booking cancelledDeposit = Booking.builder()
+                .bookingCode("BK-DEP-CAN")
+                .user(customer)
+                .tour(domesticTour)
+                .totalPrice(new BigDecimal("10000000"))
+                .depositAmount(new BigDecimal("3000000"))
+                .paidAmount(new BigDecimal("3000000"))
+                .refundedAmount(BigDecimal.ZERO)
+                .status(BookingStatus.CANCELLED)
+                .build();
+        assertEquals(new BigDecimal("3000000"), com.smarttravel.utils.BookingFinancialUtils.getRecognizedRevenue(cancelledDeposit));
+
+        cancelledDeposit.setId(88L);
+        when(bookingRepository.findById(88L)).thenReturn(Optional.of(cancelledDeposit));
+        when(userRepository.findByEmail("vendorA@test.com")).thenReturn(Optional.of(vendorA));
+        BookingResponse refundedResp = bookingService.refundBooking(88L, 50, null, "Hoàn 50% tiền cọc", "vendorA@test.com");
+        assertEquals(BookingStatus.REFUNDED, refundedResp.getStatus());
+        assertEquals(new BigDecimal("1500000"), refundedResp.getRefundedAmount());
+        assertEquals(new BigDecimal("1500000"), com.smarttravel.utils.BookingFinancialUtils.getRecognizedRevenue(cancelledDeposit));
+
+        // LỖI-07: Free-text notes with "cọc" / "COC" / "30%" must NOT trigger hasDepositHistory
+        Booking fullPaidWithLooseNotes = Booking.builder()
+                .bookingCode("BK-FULL99")
+                .totalPrice(new BigDecimal("18000000"))
+                .depositAmount(BigDecimal.ZERO)
+                .notes("Ghi chú khách: uống nước cốc dừa, muốn giảm 30% cho bé")
+                .status(BookingStatus.PAID)
+                .build();
+        assertFalse(com.smarttravel.utils.BookingFinancialUtils.hasDepositHistory(fullPaidWithLooseNotes, null, false));
+
+        // LỖI-07: PDF generation succeeds for cancelled booking with Visa fee
+        Booking visaCancelled = Booking.builder()
+                .bookingCode("BK-VISA-CAN")
+                .user(customer)
+                .tour(domesticTour)
+                .numberOfAdults(2)
+                .numberOfChildren(0)
+                .adultPrice(new BigDecimal("17990000"))
+                .visaOptIn(true)
+                .visaFee(new BigDecimal("1200000"))
+                .consularFee(new BigDecimal("2000000"))
+                .totalPrice(new BigDecimal("37180000"))
+                .paidAmount(new BigDecimal("11154000"))
+                .refundedAmount(BigDecimal.ZERO)
+                .status(BookingStatus.CANCELLED)
+                .cancelledAt(LocalDateTime.now())
+                .build();
+        byte[] pdfBytes = new com.smarttravel.services.impl.InvoicePdfServiceImpl().generateInvoicePdf(visaCancelled, null);
+        assertNotNull(pdfBytes);
+        assertTrue(pdfBytes.length > 500);
     }
 
     @Test

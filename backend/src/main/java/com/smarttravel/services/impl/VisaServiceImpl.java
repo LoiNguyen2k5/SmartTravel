@@ -113,6 +113,10 @@ public class VisaServiceImpl implements VisaService {
 
         assertBookingCustomerOrAdmin(booking, currentUser);
 
+        if (!Boolean.TRUE.equals(booking.getVisaOptIn())) {
+            throw new BadRequestException("Đơn đặt tour này không đăng ký dịch vụ ủy quyền làm Visa (khách hàng tự túc Visa).");
+        }
+
         Optional<VisaApplication> existing = visaApplicationRepository.findByBookingId(bookingId);
         if (existing.isPresent()) {
             return mapToApplicationResponse(existing.get());

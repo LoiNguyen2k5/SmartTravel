@@ -19,6 +19,19 @@ export const bookingService = {
     return await axiosClient.post(`/bookings/${id}/cancel`);
   },
 
+  hideBooking: async (id: number): Promise<ApiResponse<Booking>> => {
+    return await axiosClient.patch(`/bookings/${id}/hide`);
+  },
+
+  refundBooking: async (id: number, refundPercent?: number, reason?: string): Promise<ApiResponse<Booking>> => {
+    return await axiosClient.post(`/bookings/${id}/refund`, null, {
+      params: {
+        ...(refundPercent !== undefined ? { refundPercent } : {}),
+        ...(reason ? { reason } : {}),
+      },
+    });
+  },
+
   checkInBooking: async (id: number, collectRemainingDeposit = false): Promise<ApiResponse<Booking>> => {
     return await axiosClient.post(`/bookings/${id}/check-in`, null, {
       params: { collectRemainingDeposit },

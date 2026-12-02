@@ -93,6 +93,24 @@ public class Booking extends BaseEntity {
     @Builder.Default
     private BigDecimal remainingAmount = BigDecimal.ZERO;
 
+    @Column(name = "paid_amount", precision = 12, scale = 2)
+    @Builder.Default
+    private BigDecimal paidAmount = BigDecimal.ZERO;
+
+    @Column(name = "refunded_amount", precision = 12, scale = 2)
+    @Builder.Default
+    private BigDecimal refundedAmount = BigDecimal.ZERO;
+
+    @Column(name = "hidden_by_customer")
+    @Builder.Default
+    private Boolean hiddenByCustomer = false;
+
+    @Column(name = "cancelled_at")
+    private java.time.LocalDateTime cancelledAt;
+
+    @Column(name = "cancellation_reason", length = 500)
+    private String cancellationReason;
+
     @Column(name = "notes", columnDefinition = "TEXT")
     private String notes;
 

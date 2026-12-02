@@ -60,6 +60,29 @@ public class BookingController {
         return ResponseEntity.ok(ApiResponse.success("Hủy đơn thành công", booking));
     }
 
+    @PatchMapping("/{id}/hide")
+    @Operation(summary = "Ẩn mềm đơn đặt tour đã hoàn thành hoặc đã hủy khỏi lịch sử cá nhân của khách hàng")
+    public ResponseEntity<ApiResponse<BookingResponse>> hideBookingForCustomer(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        BookingResponse booking = bookingService.hideBookingForCustomer(id, userDetails.getUsername());
+        return ResponseEntity.ok(ApiResponse.success("Đã ẩn đơn hàng khỏi lịch sử cá nhân", booking));
+    }
+
+    @PostMapping("/{id}/refund")
+    @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN')")
+    @Operation(summary = "Xử lý hoàn tiền cho đơn đặt tour đã hủy và ghi nhận sổ sách kế toán")
+    public ResponseEntity<ApiResponse<BookingResponse>> refundBooking(
+            @PathVariable Long id,
+            @RequestParam(required = false) Integer refundPercent,
+            @RequestParam(required = false) BigDecimal refundAmount,
+            @RequestParam(required = false) String reason,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        String actorEmail = userDetails != null ? userDetails.getUsername() : null;
+        BookingResponse booking = bookingService.refundBooking(id, refundPercent, refundAmount, reason, actorEmail);
+        return ResponseEntity.ok(ApiResponse.success("Xử lý hoàn tiền thành công", booking));
+    }
+
     @PostMapping("/{id}/check-in")
     @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN')")
     @Operation(summary = "Xác nhận khách hàng Check-in lên tour bằng mã QR (chuyển sang CHECKED_IN)")

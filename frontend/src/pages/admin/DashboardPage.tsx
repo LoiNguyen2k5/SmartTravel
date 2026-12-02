@@ -479,12 +479,24 @@ export const DashboardPage: React.FC = () => {
                           Đã cọc: {formatCurrency(b.depositAmount || Math.round((b.totalPrice || 0) * 0.3))}
                         </div>
                       )}
+                      {(b.status === 'CANCELLED' || b.status === 'REFUNDED') && Number(b.paidAmount || 0) > 0 && (
+                        <div className="text-[11px] font-semibold text-amber-700">
+                          Thực thu: {formatCurrency(b.paidAmount || 0)} · Hoàn: {formatCurrency(b.refundedAmount || 0)}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-4 font-bold text-amber-600 text-xs">
                       {formatCurrency(
-                        (b.status === 'DEPOSITED'
-                          ? (b.depositAmount || Math.round((b.totalPrice || 0) * 0.3))
-                          : (b.totalPrice || 0)) * PLATFORM_COMMISSION
+                        Math.max(
+                          0,
+                          (b.paidAmount !== undefined && b.paidAmount !== null
+                            ? Number(b.paidAmount)
+                            : b.status === 'DEPOSITED'
+                            ? Number(b.depositAmount || Math.round((b.totalPrice || 0) * 0.3))
+                            : b.status === 'PENDING' || b.status === 'CANCELLED' || b.status === 'REFUNDED'
+                            ? 0
+                            : Number(b.totalPrice || 0)) - Number(b.refundedAmount || 0)
+                        ) * PLATFORM_COMMISSION
                       )}
                     </td>
                     <td className="py-3 px-4">
@@ -492,6 +504,7 @@ export const DashboardPage: React.FC = () => {
                         b.status === 'CONFIRMED' || b.status === 'COMPLETED' || b.status === 'PAID' ? 'bg-emerald-100 text-emerald-700' :
                         b.status === 'DEPOSITED' ? 'bg-sky-100 text-sky-700' :
                         b.status === 'CANCELLED' ? 'bg-red-100 text-red-600' :
+                        b.status === 'REFUNDED' ? 'bg-purple-100 text-purple-700' :
                         'bg-amber-100 text-amber-700'
                       }`}>
                         {(b.status === 'CONFIRMED' || b.status === 'COMPLETED' || b.status === 'PAID') ? '✓ ' : ''}

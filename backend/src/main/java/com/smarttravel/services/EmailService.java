@@ -12,4 +12,5 @@ public interface EmailService {
     void sendVendorApplicationApprovedEmail(String toEmail, String businessName);
     void sendVendorApplicationRejectedEmail(String toEmail, String businessName, String reason);
     void sendVisaStatusUpdateEmail(String toEmail, String customerName, String bookingCode, String tourTitle, String statusLabel, String note);
+    void sendBookingCancellationOrRefundEmail(Booking booking, java.math.BigDecimal paidAmount, java.math.BigDecimal refundedAmount, String reason, boolean isRefund);
 }
