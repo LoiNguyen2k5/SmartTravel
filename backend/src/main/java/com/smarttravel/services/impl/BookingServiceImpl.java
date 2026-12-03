@@ -414,15 +414,17 @@ public class BookingServiceImpl implements BookingService {
         Booking updated = bookingRepository.save(booking);
         restoreBookingSeats(updated);
 
-        // LỖI-07: Gửi email xác nhận hủy đơn cho khách hàng
-        initializeBookingAssociations(updated);
-        emailService.sendBookingCancellationOrRefundEmail(
-                updated,
-                effectivePaid,
-                currentRefunded,
-                updated.getCancellationReason(),
-                false
-        );
+        // LỖI-07: Chỉ gửi email xác nhận hủy đơn cho các đơn đã phát sinh thanh toán/đặt cọc (tránh spam với đơn PENDING chưa trả tiền)
+        if (effectivePaid.compareTo(BigDecimal.ZERO) > 0) {
+            initializeBookingAssociations(updated);
+            emailService.sendBookingCancellationOrRefundEmail(
+                    updated,
+                    effectivePaid,
+                    currentRefunded,
+                    updated.getCancellationReason(),
+                    false
+            );
+        }
 
         return mapToResponse(updated);
     }
@@ -761,6 +763,11 @@ public class BookingServiceImpl implements BookingService {
                 .or(() -> !cleanCode.contains("-") && cleanCode.startsWith("BK") ? bookingRepository.findByBookingCode("BK-" + cleanCode.substring(2)) : Optional.empty())
                 .or(() -> cleanCode.contains("-") ? bookingRepository.findByBookingCode(cleanCode.replace("-", "")) : Optional.empty())
                 .orElseThrow(() -> new ResourceNotFoundException("Booking", "bookingCode", cleanCode));
+
+        // LỖI-07: Chặn gửi lại Vé QR E-Ticket đối với đơn đã hủy hoặc đã hoàn tiền để vô hiệu hóa mã check-in
+        if (booking.getStatus() == BookingStatus.CANCELLED || booking.getStatus() == BookingStatus.REFUNDED) {
+            throw new BadRequestException("Đơn hàng đã hủy hoặc đã hoàn tiền, không thể gửi lại vé điện tử E-Ticket.");
+        }
 
         if (targetEmail != null && targetEmail.contains("@")) {
             booking.setContactEmail(targetEmail.trim());

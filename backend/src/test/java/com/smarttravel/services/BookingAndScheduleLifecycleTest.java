@@ -302,6 +302,27 @@ class BookingAndScheduleLifecycleTest {
         byte[] pdfBytes = new com.smarttravel.services.impl.InvoicePdfServiceImpl().generateInvoicePdf(visaCancelled, null);
         assertNotNull(pdfBytes);
         assertTrue(pdfBytes.length > 500);
+
+        // LỖI-07: Chặn gửi lại vé QR E-Ticket cho đơn CANCELLED/REFUNDED
+        when(bookingRepository.findByBookingCode("BK-VISA-CAN")).thenReturn(Optional.of(visaCancelled));
+        assertThrows(BadRequestException.class, () -> bookingService.resendETicket("BK-VISA-CAN", "cust@test.com"));
+
+        // LỖI-07: Hủy đơn PENDING chưa thanh toán không gửi email spam
+        Booking unpaidPending = Booking.builder()
+                .bookingCode("BK-PEND-00")
+                .user(customer)
+                .tour(domesticTour)
+                .tourSchedule(openSchedule)
+                .numberOfAdults(1)
+                .numberOfChildren(0)
+                .totalPrice(new BigDecimal("3000000"))
+                .status(BookingStatus.PENDING)
+                .build();
+        unpaidPending.setId(91L);
+        when(bookingRepository.findById(91L)).thenReturn(Optional.of(unpaidPending));
+        BookingResponse cancelledPending = bookingService.cancelBooking(91L, "cust@test.com");
+        assertEquals(BookingStatus.CANCELLED, cancelledPending.getStatus());
+        verify(emailService, never()).sendBookingCancellationOrRefundEmail(eq(unpaidPending), any(), any(), any(), anyBoolean());
     }
 
     @Test
