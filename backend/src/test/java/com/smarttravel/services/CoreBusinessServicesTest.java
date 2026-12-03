@@ -37,6 +37,7 @@ class CoreBusinessServicesTest {
     @Mock private VerificationOtpRepository otpRepository;
     @Mock private TourRepository tourRepository;
     @Mock private BookingRepository bookingRepository;
+    @Mock private VisaRequirementRepository visaRequirementRepository;
     @Mock private PaymentRepository paymentRepository;
     @Mock private DestinationRepository destinationRepository;
     @Mock private TourService tourService;
@@ -61,7 +62,7 @@ class CoreBusinessServicesTest {
                 vendorApplicationRepository, userRepository, roleRepository, emailService);
         otpService = new OtpServiceImpl(otpRepository, emailService);
         ReflectionTestUtils.setField(otpService, "expirationSeconds", 60L);
-        vendorService = new VendorServiceImpl(tourRepository, userRepository, bookingRepository, tourService);
+        vendorService = new VendorServiceImpl(tourRepository, userRepository, bookingRepository, visaRequirementRepository, tourService);
         adminService = new AdminServiceImpl(
                 userRepository, tourRepository, bookingRepository, paymentRepository, destinationRepository);
 
@@ -334,10 +335,10 @@ class CoreBusinessServicesTest {
 
         List<Booking> allBookings = List.of(paidBooking, checkedInBooking, depositedBooking, cancelledBooking);
 
-        // Vendor dashboard stats: 4,000,000 + 6,000,000 + 3,000,000 = 13,000,000 (excludes CANCELLED)
+        // Vendor dashboard stats: 4,000,000 + 6,000,000 + 3,000,000 = 13,000,000 (unpaid CANCELLED = 0)
         when(userRepository.findByEmail("vendor@test.com")).thenReturn(Optional.of(vendor));
         when(tourRepository.findByVendorId(2L)).thenReturn(List.of(tour));
-        when(bookingRepository.findByTourVendorId(2L)).thenReturn(allBookings);
+        when(bookingRepository.findByTourVendorIdOrderByCreatedAtDesc(2L)).thenReturn(allBookings);
 
         Map<String, Object> vStats = vendorService.getVendorDashboardStats("vendor@test.com");
         assertEquals(1, vStats.get("totalTours"));

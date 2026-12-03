@@ -12,6 +12,8 @@ public interface BookingService {
     List<BookingResponse> getAllBookings();
     BookingResponse getBookingById(Long id, String userEmail);
     BookingResponse cancelBooking(Long id, String userEmail);
+    BookingResponse hideBookingForCustomer(Long id, String userEmail);
+    BookingResponse refundBooking(Long id, Integer refundPercent, BigDecimal refundAmount, String reason, String actorEmail);
     BookingResponse checkInBooking(Long id, boolean collectRemainingDeposit, String actorEmail);
     BookingResponse updateBookingStatus(Long id, com.smarttravel.enums.BookingStatus status);
     BigDecimal validateAndCalculateVoucher(String voucherCode, BigDecimal originalTotal);

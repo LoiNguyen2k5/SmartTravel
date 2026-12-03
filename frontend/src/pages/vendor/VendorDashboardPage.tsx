@@ -83,23 +83,8 @@ export const VendorDashboardPage: React.FC = () => {
   const [showSentimentModal, setShowSentimentModal] = useState<boolean>(false);
   const [dbSettled, setDbSettled] = useState<boolean>(false);
 
-  const applyStatusOverrides = (list: Booking[]): Booking[] => {
-    try {
-      const saved = localStorage.getItem('vendor_booking_statuses');
-      if (saved) {
-        const map: Record<number, string> = JSON.parse(saved);
-        return list.map((b) => (map[b.id] ? { ...b, status: map[b.id] as any } : b));
-      }
-    } catch (_) {}
-    return list;
-  };
-
   const fetchVendorData = async () => {
     setLoading(true);
-    const savedUserStr = localStorage.getItem('user');
-    const currentUser = savedUserStr ? JSON.parse(savedUserStr) : null;
-    const isDemoVendor = currentUser?.email === 'vendor@smarttravel.com';
-
     try {
       const [toursRes, bookingsRes, statsRes] = await Promise.all([
         tourService.getMyTours(),
@@ -112,51 +97,11 @@ export const VendorDashboardPage: React.FC = () => {
       const loadedTours = toursRes.success && toursRes.data ? toursRes.data : [];
       setTours(loadedTours);
       const myTourIds = new Set(loadedTours.map((t) => t.id));
-
-      let rawList: Booking[] = bookingsRes.success && bookingsRes.data?.length ? bookingsRes.data : [];
-      if (!rawList.length && isDemoVendor) {
-        const fb = await bookingService.getMyBookings();
-        if (fb.success && fb.data) rawList = fb.data;
-      }
-
-      // Chỉ dùng dữ liệu localStorage dự phòng khi API Backend không trả về đơn nào
-      if (rawList.length === 0) {
-        try {
-          const localStr = localStorage.getItem('user_created_bookings');
-          if (localStr) {
-            rawList = JSON.parse(localStr);
-          }
-        } catch (e) {
-          console.error('Lỗi đọc user_created_bookings:', e);
-        }
-      }
-
-      // Giới hạn chỉ hiển thị đơn đặt tour thuộc chính các tour do vendor này quản lý
-      rawList = rawList.filter((b) => b.tourId && myTourIds.has(b.tourId));
-      setBookings(applyStatusOverrides(rawList));
+      const rawList: Booking[] = bookingsRes.success && Array.isArray(bookingsRes.data) ? bookingsRes.data : [];
+      setBookings(rawList.filter((b) => !myTourIds.size || (b.tourId && myTourIds.has(b.tourId))));
     } catch (err) {
-      if (isDemoVendor) {
-        try {
-          const fb = await bookingService.getMyBookings();
-          let list = (fb.success && fb.data) ? fb.data : [];
-          try {
-            const localStr = localStorage.getItem('user_created_bookings');
-            if (localStr) {
-              const localBookings: Booking[] = JSON.parse(localStr);
-              const existingCodes = new Set(list.map((b) => b.bookingCode));
-              for (const lb of localBookings) {
-                if (!existingCodes.has(lb.bookingCode)) {
-                  list.unshift(lb);
-                  existingCodes.add(lb.bookingCode);
-                }
-              }
-            }
-          } catch (_) {}
-          setBookings(applyStatusOverrides(list));
-        } catch (_) {}
-      } else {
-        setBookings([]);
-      }
+      console.error('Lỗi tải dữ liệu Vendor Dashboard:', err);
+      setBookings([]);
     } finally {
       setLoading(false);
     }
@@ -173,19 +118,32 @@ export const VendorDashboardPage: React.FC = () => {
     return () => window.removeEventListener('focus', onFocus);
   }, []);
 
+  const getEffectivePaid = (b: Booking): number => {
+    if (b.paidAmount !== undefined && b.paidAmount !== null) {
+      return Math.max(0, Number(b.paidAmount));
+    }
+    const st = (b.status || '').toUpperCase();
+    if (st === 'PENDING' || st === 'CANCELLED' || st === 'REFUNDED') return 0;
+    if (st === 'DEPOSITED') {
+      return b.depositAmount && b.depositAmount > 0 ? b.depositAmount : Math.round((b.totalPrice || 0) * 0.3);
+    }
+    return b.totalPrice || 0;
+  };
+
+  const getRecognizedAmount = (b: Booking): number => {
+    const paid = getEffectivePaid(b);
+    const refunded = Math.max(0, Number(b.refundedAmount ?? 0));
+    return Math.max(0, paid - refunded);
+  };
+
   const analytics = useMemo(() => {
     const confirmed = bookings.filter((b) => classifyStatus(b.status) === 'confirmed');
     const pending = bookings.filter((b) => classifyStatus(b.status) === 'pending');
     const completed = bookings.filter((b) => classifyStatus(b.status) === 'completed');
     const cancelled = bookings.filter((b) => classifyStatus(b.status) === 'cancelled');
-    const getRecognizedAmount = (b: Booking): number => {
-      if ((b.status || '').toUpperCase() === 'DEPOSITED') {
-        return b.depositAmount && b.depositAmount > 0 ? b.depositAmount : Math.round((b.totalPrice || 0) * 0.3);
-      }
-      return b.totalPrice || 0;
-    };
-    const grossRevenue = bookings.reduce((s, b) => s + getRecognizedAmount(b), 0);
-    const netRevenue = [...confirmed, ...completed].reduce((s, b) => s + getRecognizedAmount(b), 0);
+    // Doanh thu gộp = tổng số tiền khách đã thực thanh toán; Doanh thu ròng = thực thu - đã hoàn (bảo toàn tiền cọc giữ lại của đơn hủy)
+    const grossRevenue = bookings.reduce((s, b) => s + getEffectivePaid(b), 0);
+    const netRevenue = bookings.reduce((s, b) => s + getRecognizedAmount(b), 0);
     const commission = netRevenue * COMMISSION_RATE;
     const gatewayFee = netRevenue * PAYMENT_FEE_RATE;
     const netPayout = netRevenue - commission - gatewayFee;
@@ -212,8 +170,8 @@ export const VendorDashboardPage: React.FC = () => {
         const bd = new Date(b.createdAt);
         return bd.getMonth() === targetMonth && bd.getFullYear() === targetYear;
       });
-      const settled = monthBookings.filter((b) => classifyStatus(b.status) === 'completed').reduce((s, b) => s + (b.totalPrice || 0), 0);
-      const pendingRev = monthBookings.filter((b) => ['confirmed', 'pending'].includes(classifyStatus(b.status))).reduce((s, b) => s + (b.totalPrice || 0), 0);
+      const settled = monthBookings.filter((b) => classifyStatus(b.status) === 'completed').reduce((s, b) => s + getRecognizedAmount(b), 0);
+      const pendingRev = monthBookings.filter((b) => classifyStatus(b.status) !== 'completed').reduce((s, b) => s + getRecognizedAmount(b), 0);
       return { month: getMonthLabel(offset), settled, pending: pendingRev, total: settled + pendingRev, bookingCount: monthBookings.length, guestCount: monthBookings.reduce((s, b) => s + (b.numberOfAdults || 0) + (b.numberOfChildren || 0), 0), netRev: (settled + pendingRev) * (1 - COMMISSION_RATE - PAYMENT_FEE_RATE) };
     });
   }, [bookings, filterMonths]);

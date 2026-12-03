@@ -33,6 +33,11 @@ export interface Booking {
   isDeposit?: boolean;
   depositAmount?: number;
   remainingAmount?: number;
+  paidAmount?: number;
+  refundedAmount?: number;
+  hiddenByCustomer?: boolean;
+  cancelledAt?: string;
+  cancellationReason?: string;
   note?: string;
   notes?: string;
   requiresVisa?: boolean;

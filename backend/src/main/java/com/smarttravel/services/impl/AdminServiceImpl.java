@@ -11,6 +11,7 @@ import com.smarttravel.exceptions.BadRequestException;
 import com.smarttravel.exceptions.ResourceNotFoundException;
 import com.smarttravel.repositories.*;
 import com.smarttravel.services.AdminService;
+import com.smarttravel.utils.BookingFinancialUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,6 +36,10 @@ public class AdminServiceImpl implements AdminService {
     private static final double DEFAULT_COMMISSION_RATE = 10.0; // 10%
 
     private boolean isRevenueBooking(Booking b) {
+        return getRecognizedRevenue(b).compareTo(BigDecimal.ZERO) > 0;
+    }
+
+    private boolean isActivePaidBooking(Booking b) {
         if (b == null || b.getStatus() == null) return false;
         return b.getStatus() == BookingStatus.CONFIRMED
                 || b.getStatus() == BookingStatus.COMPLETED
@@ -44,14 +49,7 @@ public class AdminServiceImpl implements AdminService {
     }
 
     private BigDecimal getRecognizedRevenue(Booking b) {
-        if (b == null || b.getTotalPrice() == null) return BigDecimal.ZERO;
-        if (b.getStatus() == BookingStatus.DEPOSITED) {
-            if (b.getDepositAmount() != null && b.getDepositAmount().compareTo(BigDecimal.ZERO) > 0) {
-                return b.getDepositAmount();
-            }
-            return b.getTotalPrice().multiply(new BigDecimal("0.30")).setScale(0, RoundingMode.HALF_UP);
-        }
-        return b.getTotalPrice();
+        return BookingFinancialUtils.getRecognizedRevenue(b);
     }
 
     @Override
@@ -70,16 +68,18 @@ public class AdminServiceImpl implements AdminService {
 
         List<Booking> allBookings = bookingRepository.findAllByOrderByCreatedAtDesc();
         long totalBookings = allBookings.size();
-        List<Booking> successfulBookingsList = allBookings.stream()
+        List<Booking> revenueBookingsList = allBookings.stream()
                 .filter(this::isRevenueBooking)
                 .collect(Collectors.toList());
-        long successfulBookings = successfulBookingsList.size();
+        long successfulBookings = allBookings.stream()
+                .filter(this::isActivePaidBooking)
+                .count();
         long cancelledBookings = allBookings.stream()
                 .filter(b -> b.getStatus() == BookingStatus.CANCELLED || b.getStatus() == BookingStatus.REFUNDED)
                 .count();
 
         Map<Long, BigDecimal> vendorGrossMap = new HashMap<>();
-        for (Booking b : successfulBookingsList) {
+        for (Booking b : revenueBookingsList) {
             if (b.getTour() != null && b.getTour().getVendor() != null) {
                 Long vid = b.getTour().getVendor().getId();
                 vendorGrossMap.merge(vid, getRecognizedRevenue(b), BigDecimal::add);
@@ -90,7 +90,7 @@ public class AdminServiceImpl implements AdminService {
                 .filter(v -> isVendorSettled(v, vendorGrossMap.getOrDefault(v.getId(), BigDecimal.ZERO)))
                 .count();
 
-        BigDecimal totalGrossRevenue = successfulBookingsList.stream()
+        BigDecimal totalGrossRevenue = revenueBookingsList.stream()
                 .map(this::getRecognizedRevenue)
                 .filter(Objects::nonNull)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -102,7 +102,7 @@ public class AdminServiceImpl implements AdminService {
         // Monthly revenue grouping (YYYY-MM)
         DateTimeFormatter monthFormatter = DateTimeFormatter.ofPattern("yyyy-MM");
         Map<String, BigDecimal> monthlyRevenue = new TreeMap<>();
-        for (Booking b : successfulBookingsList) {
+        for (Booking b : revenueBookingsList) {
             BigDecimal recognizedRev = getRecognizedRevenue(b);
             if (b.getCreatedAt() != null && recognizedRev != null) {
                 String monthKey = b.getCreatedAt().format(monthFormatter);
@@ -347,10 +347,19 @@ public class AdminServiceImpl implements AdminService {
                 .isDeposit(booking.getIsDeposit())
                 .depositAmount(booking.getDepositAmount())
                 .remainingAmount(booking.getRemainingAmount())
+                .paidAmount(BookingFinancialUtils.getEffectivePaidAmount(booking))
+                .refundedAmount(BookingFinancialUtils.getEffectiveRefundedAmount(booking))
+                .hiddenByCustomer(Boolean.TRUE.equals(booking.getHiddenByCustomer()))
+                .cancelledAt(booking.getCancelledAt())
+                .cancellationReason(booking.getCancellationReason())
                 .singleRoomSurcharge(booking.getSingleRoomSurcharge())
                 .singleRoomSurchargeAmount(booking.getSingleRoomSurchargeAmount())
                 .roomAllocation(booking.getRoomAllocation())
                 .notes(booking.getNotes())
+                .departureDate(booking.getDepartureDate())
+                .visaOptIn(Boolean.TRUE.equals(booking.getVisaOptIn()))
+                .visaFee(booking.getVisaFee())
+                .consularFee(booking.getConsularFee())
                 .vendorId(booking.getTour() != null && booking.getTour().getVendor() != null ? booking.getTour().getVendor().getId() : null)
                 .vendorName(booking.getTour() != null && booking.getTour().getVendor() != null ? booking.getTour().getVendor().getFullName() : null)
                 .status(booking.getStatus())

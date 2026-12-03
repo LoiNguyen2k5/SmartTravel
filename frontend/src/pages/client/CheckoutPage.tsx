@@ -35,9 +35,9 @@ import {
 
   Package,
 
-  Globe,
   Plane,
-  Bus
+  Bus,
+  Loader2
 
 } from 'lucide-react';
 import { getTourTransportInfo } from '../../utils/tourTransport';
@@ -68,8 +68,6 @@ export const CheckoutPage: React.FC = () => {
   const tourId = stateData.tourId || 1;
 
   const tourTitle = stateData.tourTitle || 'TOUR ÂN THI ĐẠI HIỆP CỐC – PHƯỢNG HOÀNG CỔ TRẤN 5N4Đ';
-
-  const tourThumbnailUrl = stateData.tourThumbnailUrl || '/images/tours/tour_anthi.png';
 
   const tourCode = stateData.tourCode || 'TOUR-001';
 
@@ -127,9 +125,16 @@ export const CheckoutPage: React.FC = () => {
 
   const [hasVisaConfig, setHasVisaConfig] = useState(false);
   const [isVisaOptedIn, setIsVisaOptedIn] = useState(true);
+  const [selfVisaCommitted, setSelfVisaCommitted] = useState(false);
+  const [selfVisaError, setSelfVisaError] = useState(false);
   const [visaFeePerPerson, setVisaFeePerPerson] = useState<number>(0);
   const [consularFeePerPerson, setConsularFeePerPerson] = useState<number>(0);
   const [visaLeadDays, setVisaLeadDays] = useState<number>(10);
+
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const [activePendingBooking, setActivePendingBooking] = useState<Booking | null>(null);
+  const activePendingSignatureRef = useRef<string>('');
 
   const [fetchedCategory, setFetchedCategory] = useState('TRONG_NUOC');
 
@@ -339,410 +344,180 @@ export const CheckoutPage: React.FC = () => {
 
 
 
-  const handleSavePendingBooking = async () => {
-
+  const validateBeforeSubmit = (): boolean => {
     if (!contactName.trim() || !contactEmail.trim() || !contactPhone.trim()) {
-
       alert('Vui lòng điền đầy đủ thông tin người liên hệ');
-
-      return;
-
+      return false;
     }
-
-    const code = `BK${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
-
-    const chosenDate = getNormalizedDepartureDate();
-
-    
-
-    const chosenPaymentMethod = paymentMethod === 'BANK' ? 'BANK_TRANSFER' : paymentMethod;
-
-    // Attempt backend first
-
-    try {
-
-            await bookingService.createBooking({
-
-        tourId: tourId,
-
-        tourScheduleId: stateData.scheduleId || undefined,
-
-        numberOfAdults: adults,
-
-        numberOfChildren: children,
-
-        voucherCode: currentVoucherCode || undefined,
-
-        contactName: contactName.trim(),
-
-        contactEmail: contactEmail.trim(),
-
-        contactPhone: contactPhone.trim(),
-
-        note: (paymentOption === 'DEPOSIT' ? '[DAT_COC_30%] ' : '') + (note.trim() || ''),
-
-        paymentMethod: chosenPaymentMethod,
-
-        departureDate: chosenDate,
-
-        bookingCode: code,
-
-        status: 'PENDING',
-
-        isDeposit: paymentOption === 'DEPOSIT',
-
-        depositAmount: paymentOption === 'DEPOSIT' ? finalPayAmount : undefined,
-
-        singleRoomSurcharge: singleRoomRequired,
-
-        singleRoomSurchargeAmount: singleRoomSurchargeAmount,
-
-        roomAllocation: roomAllocation,
-        visaOptIn: hasVisaConfig && isVisaOptedIn,
-
-      });
-
-      // Optionally update status to PENDING if needed via API, but usually it defaults to PENDING
-
-    } catch (err) {
-
-      console.log('Pre-create booking notice (offline/fallback mode):', err);
-
-      // Fallback local
-
-      const pendingBooking: Booking = {
-
-        id: Date.now(),
-
-        bookingCode: code,
-
-        tourId, tourTitle, tourThumbnailUrl, tourCode,
-
-        tourCategory: fetchedCategory,
-
-        durationDays: stateData.durationDays || 1, durationNights: stateData.durationNights || 0,
-
-        departureLocation: 'TP.Hồ Chí Minh', userId: 1, userName: contactName.trim(),
-
-        numberOfAdults: adults, numberOfChildren: children,
-
-        adultPrice, childPrice, voucherCode: currentVoucherCode,
-
-        discountAmount: currentDiscountAmount,       totalPrice: totalAfterDiscount,
-
-      status: 'PENDING',
-
-      isDeposit: paymentOption === 'DEPOSIT',
-
-      depositAmount: paymentOption === 'DEPOSIT' ? finalPayAmount : undefined,
-
-      remainingAmount: paymentOption === 'DEPOSIT' ? (totalAfterDiscount - finalPayAmount) : 0, contactName: contactName.trim(),
-
-        contactEmail: contactEmail.trim(), contactPhone: contactPhone.trim(),
-
-        departureDate: chosenDate,
-
-        vendorId: fetchedVendorId || 2,
-
-        vendorName: fetchedVendorName || 'NewTour Travel Company',
-
-        qrCodeUrl: `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=SMARTTRAVEL-E-TICKET%7C${code}%7C${tourCode}%7CPENDING`,
-
-        createdAt: new Date().toISOString(),
-
-      };
-
-      const existingStr = localStorage.getItem('user_created_bookings');
-
-      const existing = existingStr ? JSON.parse(existingStr) : [];
-
-      localStorage.setItem('user_created_bookings', JSON.stringify([pendingBooking, ...existing]));
-
+    if (hasVisaConfig && !isVisaOptedIn && !selfVisaCommitted) {
+      setSelfVisaError(true);
+      alert('Vui lòng tích chọn cam kết tự túc Visa trước khi tiếp tục đặt tour.');
+      return false;
     }
-
-    
-
-    // Add notifications
-
-    notificationService.addNotification({
-
-      title: 'Đơn hàng chờ thanh toán',
-
-      message: `Đơn hàng đặt tour "${tourTitle}" của bạn đang chờ thanh toán. Vui lòng thanh toán trước 24h để giữ chỗ!`,
-
-      type: 'BOOKING'
-
-    }, contactEmail);
-
-
-
-    if (hasVisaConfig) {
-
-      notificationService.addNotification({
-
-        title: '⚠️ Bắt buộc: Nộp hồ sơ Visa',
-
-        message: `Hành trình "${tourTitle}" yêu cầu phải có Visa. Vui lòng vào Lịch sử đặt tour để nộp hồ sơ Visa càng sớm càng tốt để kịp nộp lên Lãnh sự quán!`,
-
-        type: 'SYSTEM'
-
-      }, contactEmail);
-
-    }
-
-
-
-    alert('Đã lưu thông tin! Đơn đặt tour của bạn đã được thêm vào Lịch sử (Chờ thanh toán).');
-
-    navigate('/my-bookings');
-
+    setSelfVisaError(false);
+    return true;
   };
 
-
-
-  const handleInitiatePayment = async () => {
-
-    if (!contactName.trim() || !contactEmail.trim() || !contactPhone.trim()) {
-
-      alert('Vui lòng điền đầy đủ thông tin người liên hệ');
-
-      return;
-
-    }
-
-
-
-    const code = `BK${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
-
+  const ensurePendingBookingOnServer = async (): Promise<Booking> => {
     const chosenDate = getNormalizedDepartureDate();
-
     const chosenPaymentMethod = paymentMethod === 'BANK' ? 'BANK_TRANSFER' : paymentMethod;
+    const optedInVisa = hasVisaConfig && isVisaOptedIn;
 
-
-
-    // Call backend to persist PENDING booking so Webhook & Polling match it 100%
-
-    try {
-
-            await bookingService.createBooking({
-
-        tourId: tourId,
-
-        tourScheduleId: stateData.scheduleId || undefined,
-
-        numberOfAdults: adults,
-
-        numberOfChildren: children,
-
-        voucherCode: currentVoucherCode || undefined,
-
-        contactName: contactName.trim(),
-
-        contactEmail: contactEmail.trim(),
-
-        contactPhone: contactPhone.trim(),
-
-        note: (paymentOption === 'DEPOSIT' ? '[DAT_COC_30%] ' : '') + (note.trim() || ''),
-
-        paymentMethod: chosenPaymentMethod,
-
-        departureDate: chosenDate,
-
-        bookingCode: code,
-
-        status: 'PENDING',
-
-        isDeposit: paymentOption === 'DEPOSIT',
-
-        depositAmount: paymentOption === 'DEPOSIT' ? finalPayAmount : undefined,
-
-        singleRoomSurcharge: singleRoomRequired,
-
-        singleRoomSurchargeAmount: singleRoomSurchargeAmount,
-
-        roomAllocation: roomAllocation,
-        visaOptIn: hasVisaConfig && isVisaOptedIn,
-
-      });
-
-    } catch (e) {
-
-      console.log('Pre-create booking notice (offline/fallback mode):', e);
-
-    }
-
-    
-
-    const tempBooking: Booking = {
-
-      id: Date.now(),
-
-      bookingCode: code,
-
-      tourId: tourId,
-
-      tourTitle: tourTitle,
-
-      tourThumbnailUrl: tourThumbnailUrl,
-
-      tourCode: tourCode,
-
-      tourCategory: fetchedCategory,
-
-      durationDays: stateData.durationDays || 1,
-
-      durationNights: stateData.durationNights || 0,
-
-      departureLocation: 'TP.Hồ Chí Minh',
-
-      userId: 1,
-
-      userName: contactName.trim(),
-
-      numberOfAdults: adults,
-
-      numberOfChildren: children,
-
-      adultPrice: adultPrice,
-
-      childPrice: childPrice,
-
-      voucherCode: currentVoucherCode,
-
-      discountAmount: currentDiscountAmount,
-
-      totalPrice: totalAfterDiscount,
-
-      status: 'PENDING',
-
-      isDeposit: paymentOption === 'DEPOSIT',
-
-      depositAmount: paymentOption === 'DEPOSIT' ? finalPayAmount : undefined,
-
-      remainingAmount: paymentOption === 'DEPOSIT' ? (totalAfterDiscount - finalPayAmount) : 0,
-
+    const currentSignature = JSON.stringify({
+      tourId,
+      scheduleId: stateData.scheduleId || null,
+      chosenDate,
+      adults,
+      children,
+      currentVoucherCode,
+      paymentOption,
+      chosenPaymentMethod,
+      optedInVisa,
       contactName: contactName.trim(),
-
       contactEmail: contactEmail.trim(),
-
       contactPhone: contactPhone.trim(),
+      note: note.trim(),
+      singleRoomRequired,
+      singleRoomSurchargeAmount,
+    });
 
-      departureDate: chosenDate,
-
-      vendorId: fetchedVendorId || 2,
-
-      vendorName: fetchedVendorName || 'NewTour Travel Company',
-
-      qrCodeUrl: `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=SMARTTRAVEL-E-TICKET%7C${code}%7C${tourCode}%7CPAID`,
-
-      createdAt: new Date().toISOString(),
-
-    };
-
-
-
-    setPaymentBooking(tempBooking);
-
-    deductSeatsIfPending();
-
-  };
-
-
-
-    const handlePaymentSuccess = (booking: Booking) => {
-
-    const isDep = booking.isDeposit || paymentOption === 'DEPOSIT';
-
-    const finalBooking: Booking = {
-
-      ...booking,
-
-      status: isDep ? 'DEPOSITED' : 'PAID',
-
-      isDeposit: isDep,
-
-      totalPrice: totalAfterDiscount,
-
-      depositAmount: booking.depositAmount ?? (isDep ? finalPayAmount : undefined),
-
-      remainingAmount: booking.remainingAmount ?? (isDep ? (totalAfterDiscount - finalPayAmount) : 0),
-
-      vendorId: booking.vendorId || fetchedVendorId || 2,
-
-      vendorName: booking.vendorName || fetchedVendorName || 'NewTour Travel Company'
-
-    };
-
-    
-
-    try {
-
-      const existingStr = localStorage.getItem('user_created_bookings');
-
-      const existing: Booking[] = existingStr ? JSON.parse(existingStr) : [];
-
-      localStorage.setItem('user_created_bookings', JSON.stringify([finalBooking, ...existing]));
-
-    } catch (e) {
-
-      console.error(e);
-
+    if (
+      activePendingBooking &&
+      activePendingBooking.status === 'PENDING' &&
+      activePendingSignatureRef.current === currentSignature
+    ) {
+      return activePendingBooking;
     }
 
+    const code =
+      activePendingBooking?.bookingCode ||
+      `BK${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
+    const res = await bookingService.createBooking({
+      tourId: tourId,
+      tourScheduleId: stateData.scheduleId || undefined,
+      numberOfAdults: adults,
+      numberOfChildren: children,
+      voucherCode: currentVoucherCode || undefined,
+      contactName: contactName.trim(),
+      contactEmail: contactEmail.trim(),
+      contactPhone: contactPhone.trim(),
+      note: (paymentOption === 'DEPOSIT' ? '[DAT_COC_30%] ' : '') + (note.trim() || ''),
+      paymentMethod: chosenPaymentMethod,
+      departureDate: chosenDate,
+      bookingCode: code,
+      status: 'PENDING',
+      isDeposit: paymentOption === 'DEPOSIT',
+      depositAmount: paymentOption === 'DEPOSIT' ? finalPayAmount : undefined,
+      singleRoomSurcharge: singleRoomRequired,
+      singleRoomSurchargeAmount: singleRoomSurchargeAmount,
+      roomAllocation: roomAllocation,
+      visaOptIn: optedInVisa,
+    });
 
-    deductSeatsIfPending();
+    if (!res?.data) {
+      throw new Error(res?.message || 'Máy chủ không trả về thông tin đơn đặt tour.');
+    }
 
+    setActivePendingBooking(res.data);
+    activePendingSignatureRef.current = currentSignature;
+    return res.data;
+  };
 
+  const handleSavePendingBooking = async () => {
+    if (submittingRef.current) return;
+    if (!validateBeforeSubmit()) return;
 
-    // Hoàn tất đặt chỗ và hiển thị màn hình thanh toán thành công
-
-    setCreatedBooking(finalBooking);
-
-      setPaymentBooking(null);
-
-      
-
-            const notiTitle = (booking.isDeposit || paymentOption === 'DEPOSIT')
-
-        ? '🎉 Đặt cọc giữ chỗ 30% thành công'
-
-        : '🎉 Thanh toán thành công';
-
-      const notiMsg = (booking.isDeposit || paymentOption === 'DEPOSIT')
-
-        ? `Đơn hàng đặt tour "${tourTitle}" đã đặt cọc giữ chỗ 30% thành công. Vui lòng hoàn tất 70% còn lại trước ngày khởi hành!`
-
-        : `Đơn hàng đặt tour "${tourTitle}" đã được thanh toán thành công. Cảm ơn quý khách!`;
-
-
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    try {
+      await ensurePendingBookingOnServer();
+      deductSeatsIfPending();
 
       notificationService.addNotification({
-
-        title: notiTitle,
-
-        message: notiMsg,
-
+        title: 'Đơn hàng chờ thanh toán',
+        message: `Đơn hàng đặt tour "${tourTitle}" của bạn đang chờ thanh toán. Vui lòng hoàn tất thanh toán để giữ chỗ!`,
         type: 'BOOKING'
-
       }, contactEmail);
 
-
-
-      if (hasVisaConfig) {
-
-         notificationService.addNotification({
-
-           title: '⚠️ Bắt buộc: Nộp hồ sơ Visa',
-
-           message: `Hành trình "${tourTitle}" yêu cầu phải có Visa. Vui lòng vào Lịch sử đặt tour để nộp hồ sơ Visa càng sớm càng tốt để kịp nộp lên Lãnh sự quán!`,
-
-           type: 'SYSTEM'
-
-         }, contactEmail);
-
+      if (hasVisaConfig && isVisaOptedIn) {
+        notificationService.addNotification({
+          title: '⚠️ Bắt buộc: Nộp hồ sơ Visa',
+          message: `Đơn đặt tour "${tourTitle}" có đăng ký ủy quyền dịch vụ Visa. Vui lòng vào Lịch sử đặt tour để tải lên giấy tờ hồ sơ Visa càng sớm càng tốt!`,
+          type: 'SYSTEM'
+        }, contactEmail);
       }
 
+      alert('Đã lưu thông tin! Đơn đặt tour của bạn đã được thêm vào Lịch sử (Chờ thanh toán).');
+      navigate('/my-bookings');
+    } catch (err: any) {
+      console.error('Lỗi tạo đơn đặt tour chờ thanh toán:', err);
+      alert(err?.response?.data?.message || err?.message || 'Không thể tạo đơn đặt tour lúc này. Vui lòng kiểm tra đăng nhập hoặc thử lại.');
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleInitiatePayment = async () => {
+    if (submittingRef.current) return;
+    if (!validateBeforeSubmit()) return;
+
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    try {
+      const serverBooking = await ensurePendingBookingOnServer();
+      setPaymentBooking(serverBooking);
+      deductSeatsIfPending();
+    } catch (err: any) {
+      console.error('Lỗi khởi tạo đơn thanh toán:', err);
+      alert(err?.response?.data?.message || err?.message || 'Không thể khởi tạo đơn thanh toán. Vui lòng kiểm tra lại thông tin và thử lại.');
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
+  const handlePaymentSuccess = (booking: Booking) => {
+    const isDep = booking.isDeposit || paymentOption === 'DEPOSIT';
+    const finalBooking: Booking = {
+      ...booking,
+      status: isDep ? 'DEPOSITED' : 'PAID',
+      isDeposit: isDep,
+      totalPrice: booking.totalPrice ?? totalAfterDiscount,
+      depositAmount: booking.depositAmount ?? (isDep ? finalPayAmount : undefined),
+      remainingAmount: booking.remainingAmount ?? (isDep ? (totalAfterDiscount - finalPayAmount) : 0),
+      vendorId: booking.vendorId || fetchedVendorId || 2,
+      vendorName: booking.vendorName || fetchedVendorName || 'NewTour Travel Company',
+      visaOptIn: hasVisaConfig && isVisaOptedIn,
+    };
+
+    deductSeatsIfPending();
+    setActivePendingBooking(null);
+    activePendingSignatureRef.current = '';
+    setCreatedBooking(finalBooking);
+    setPaymentBooking(null);
+
+    const notiTitle = isDep
+      ? '🎉 Đặt cọc giữ chỗ 30% thành công'
+      : '🎉 Thanh toán thành công';
+    const notiMsg = isDep
+      ? `Đơn hàng đặt tour "${tourTitle}" đã đặt cọc giữ chỗ 30% thành công. Vui lòng hoàn tất 70% còn lại trước ngày khởi hành!`
+      : `Đơn hàng đặt tour "${tourTitle}" đã được thanh toán thành công. Cảm ơn quý khách!`;
+
+    notificationService.addNotification({
+      title: notiTitle,
+      message: notiMsg,
+      type: 'BOOKING'
+    }, contactEmail);
+
+    if (hasVisaConfig && isVisaOptedIn) {
+      notificationService.addNotification({
+        title: '⚠️ Bắt buộc: Nộp hồ sơ Visa',
+        message: `Đơn đặt tour "${tourTitle}" có đăng ký ủy quyền dịch vụ Visa. Vui lòng vào Lịch sử đặt tour để nộp hồ sơ Visa càng sớm càng tốt!`,
+        type: 'SYSTEM'
+      }, contactEmail);
+    }
   };
 
 
@@ -1146,7 +921,16 @@ export const CheckoutPage: React.FC = () => {
               <CheckoutVisaAddon
                 hasVisaConfig={hasVisaConfig}
                 isOptedIn={isVisaOptedIn}
-                onToggleOptIn={setIsVisaOptedIn}
+                onToggleOptIn={(val) => {
+                  setIsVisaOptedIn(val);
+                  if (val) setSelfVisaError(false);
+                }}
+                selfVisaCommitted={selfVisaCommitted}
+                onToggleSelfVisaCommitted={(val) => {
+                  setSelfVisaCommitted(val);
+                  if (val) setSelfVisaError(false);
+                }}
+                selfVisaError={selfVisaError}
                 visaFeePerPerson={visaFeePerPerson}
                 consularFeePerPerson={consularFeePerPerson}
                 totalGuests={totalGuestsCount}
@@ -1158,31 +942,6 @@ export const CheckoutPage: React.FC = () => {
                   return d.toLocaleDateString('vi-VN');
                 })()}
               />
-              {false && hasVisaConfig && (
-
-                <div className="bg-blue-500/10 border border-blue-500/30 rounded-2xl p-4 flex items-start gap-3">
-
-                  <div className="h-8 w-8 rounded-full bg-blue-500/20 flex items-center justify-center flex-shrink-0 mt-0.5">
-
-                    <Globe className="h-4 w-4 text-blue-400" />
-
-                  </div>
-
-                  <div className="space-y-1">
-
-                    <h4 className="font-bold text-blue-400 text-sm">Hành trình yêu cầu Visa</h4>
-
-                    <p className="text-xs text-slate-600 leading-relaxed">
-
-                      Để thuận tiện cho bạn, thủ tục nộp giấy tờ Visa sẽ được thực hiện <strong>sau khi đặt tour</strong>. Bạn có thể upload hồ sơ bất cứ lúc nào trong mục <strong>Lịch sử đặt tour</strong>.
-
-                    </p>
-
-                  </div>
-
-                </div>
-
-              )}
 
 
 
@@ -1573,39 +1332,29 @@ export const CheckoutPage: React.FC = () => {
 
 
                 <div className="flex flex-col gap-3">
-
                   <button
-
                     type="button"
-
+                    disabled={isSubmitting}
                     onClick={handleSavePendingBooking}
-
-                    className="w-full rounded-2xl bg-white border border-[#CBD5E1] hover:bg-[#F4F1EC] text-[#475569] py-3.5 text-xs font-bold transition flex items-center justify-center gap-2"
-
+                    className="w-full rounded-2xl bg-white border border-[#CBD5E1] hover:bg-[#F4F1EC] text-[#475569] py-3.5 text-xs font-bold transition flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                   >
-
-                    <Package className="h-4 w-4" />
-
-                    Lưu thông tin & Chờ thanh toán
-
+                    {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Package className="h-4 w-4" />}
+                    {isSubmitting ? 'Đang xử lý đơn hàng...' : 'Lưu thông tin & Chờ thanh toán'}
                   </button>
 
                   <button
-
                     type="button"
-
+                    disabled={isSubmitting}
                     onClick={handleInitiatePayment}
-
-                    className="w-full rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-white py-4 text-xs font-black transition shadow-[0_0_25px_rgba(16,185,129,0.35)] flex items-center justify-center gap-2 active:scale-95 cursor-pointer"
-
+                    className="w-full rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-white py-4 text-xs font-black transition shadow-[0_0_25px_rgba(16,185,129,0.35)] flex items-center justify-center gap-2 active:scale-95 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-
-                    <QrCode className="h-4 w-4" />
-
-                    {paymentMethod === 'VNPAY' ? 'Thanh Toán Ngay (Thẻ Visa / MasterCard)' : 'Thanh Toán Ngay (Quét mã QR)'}
-
+                    {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <QrCode className="h-4 w-4" />}
+                    {isSubmitting
+                      ? 'Đang khởi tạo thanh toán...'
+                      : paymentMethod === 'VNPAY'
+                        ? 'Thanh Toán Ngay (Thẻ Visa / MasterCard)'
+                        : 'Thanh Toán Ngay (Quét mã QR)'}
                   </button>
-
                 </div>
 
 

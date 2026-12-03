@@ -45,6 +45,12 @@ public class BookingCleanupScheduler {
 
         for (Booking booking : expiredBookings) {
             booking.setStatus(BookingStatus.CANCELLED);
+            booking.setPaidAmount(java.math.BigDecimal.ZERO);
+            booking.setRefundedAmount(java.math.BigDecimal.ZERO);
+            booking.setCancelledAt(LocalDateTime.now());
+            if (booking.getCancellationReason() == null || booking.getCancellationReason().isBlank()) {
+                booking.setCancellationReason("Tự động hủy do quá thời hạn giữ chỗ thanh toán (" + HOLD_SLOT_TIMEOUT_MINUTES + " phút)");
+            }
 
             Tour tour = booking.getTour();
             int numAdults = booking.getNumberOfAdults() != null ? booking.getNumberOfAdults() : 0;

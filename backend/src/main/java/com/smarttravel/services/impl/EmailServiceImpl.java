@@ -5,8 +5,8 @@ package com.smarttravel.services.impl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import com.smarttravel.services.EmailService;
-
 import com.smarttravel.enums.BookingStatus;
+import com.smarttravel.utils.BookingFinancialUtils;
 
 import java.math.BigDecimal;
 
@@ -780,62 +780,18 @@ public class EmailServiceImpl implements EmailService {
 
 
             boolean isDeposit = booking.getStatus() != BookingStatus.PAID
-
-
-
                     && booking.getStatus() != BookingStatus.CONFIRMED
-
-
-
                     && booking.getStatus() != BookingStatus.CHECKED_IN
-
-
-
                     && booking.getStatus() != BookingStatus.COMPLETED
-
-
-
+                    && booking.getStatus() != BookingStatus.CANCELLED
+                    && booking.getStatus() != BookingStatus.REFUNDED
                     && ((booking.getStatus() == BookingStatus.DEPOSITED)
-
-
-
                         || Boolean.TRUE.equals(booking.getIsDeposit())
-
-
-
-                        || (booking.getNotes() != null && booking.getNotes().contains("DAT_COC_30"))
-
-
-
+                        || (booking.getNotes() != null && booking.getNotes().contains("[DAT_COC_30%]"))
                         || (booking.getTotalPrice() != null && payment != null && payment.getAmount() != null
-
-
-
                             && payment.getAmount().compareTo(booking.getTotalPrice()) < 0));
 
-
-
-            boolean hasDepositHistory = !isDeposit && (
-
-                    (booking.getDepositAmount() != null && booking.getDepositAmount().compareTo(BigDecimal.ZERO) > 0 && booking.getDepositAmount().compareTo(booking.getTotalPrice()) < 0)
-
-                    || (booking.getNotes() != null && (
-
-                        booking.getNotes().toUpperCase().contains("DAT_COC")
-
-                        || booking.getNotes().toUpperCase().contains("COC")
-
-                        || booking.getNotes().toLowerCase().contains("cọc")
-
-                        || booking.getNotes().toLowerCase().contains("tất toán")
-
-                        || booking.getNotes().contains("70%")
-
-                        || booking.getNotes().contains("30%")))
-
-                    || (payment != null && payment.getTransactionId() != null && payment.getTransactionId().startsWith("REMAIN-"))
-
-                    || Boolean.TRUE.equals(booking.getIsDeposit()));
+            boolean hasDepositHistory = BookingFinancialUtils.hasDepositHistory(booking, payment, isDeposit);
 
 
 
@@ -1160,11 +1116,11 @@ public class EmailServiceImpl implements EmailService {
                       + "<tr><td style=\"padding: 3px 0; color: #94a3b8;\">Trạng thái thanh toán:</td><td style=\"padding: 3px 0; text-align: right; color: #34d399; font-weight: bold;\">ĐÃ THANH TOÁN ĐỦ 100% (PAID) ✔</td></tr>"
 
                       + (hasDepositHistory
-
-                          ? "<tr><td style=\"padding: 6px 0; color: #64748b;\">Lịch sử thu tiền:</td><td style=\"padding: 6px 0; color: #0284c7; font-weight: 600;\">Đợt 1 (Cọc 30%) + Đợt 2 (Tất toán 70%)</td></tr>"
-
-                            + "<tr><td style=\"padding: 6px 0; color: #64748b;\">Công nợ còn lại:</td><td style=\"padding: 6px 0; color: #10b981; font-weight: bold;\">0 đ (Đã quyết toán hoàn tất ✔)</td></tr>"
-
+                          ? "<tr><td style=\"padding: 4px 0; color: #94a3b8;\">Lịch sử thu tiền:</td><td style=\"padding: 4px 0; text-align: right; color: #38bdf8; font-weight: 600;\">Đợt 1 (Cọc 30%) + Đợt 2 (Tất toán 70%)</td></tr>"
+                            + "<tr><td style=\"padding: 4px 0; color: #94a3b8;\">Công nợ còn lại:</td><td style=\"padding: 4px 0; text-align: right; color: #34d399; font-weight: bold;\">0 đ (Đã quyết toán hoàn tất ✔)</td></tr>"
+                          : "")
+                      + (Boolean.TRUE.equals(booking.getVisaOptIn()) && booking.getVisaFee() != null && booking.getVisaFee().compareTo(BigDecimal.ZERO) > 0
+                          ? "<tr><td style=\"padding: 4px 0; color: #94a3b8;\">Phí dịch vụ ủy quyền Visa:</td><td style=\"padding: 4px 0; text-align: right; color: #e2e8f0; font-weight: 600;\">" + currencyFormatter.format(booking.getVisaFee()) + " đ</td></tr>"
                           : "")
 
 
@@ -1586,62 +1542,18 @@ public class EmailServiceImpl implements EmailService {
 
 
             boolean isDeposit = booking.getStatus() != BookingStatus.PAID
-
-
-
                     && booking.getStatus() != BookingStatus.CONFIRMED
-
-
-
                     && booking.getStatus() != BookingStatus.CHECKED_IN
-
-
-
                     && booking.getStatus() != BookingStatus.COMPLETED
-
-
-
+                    && booking.getStatus() != BookingStatus.CANCELLED
+                    && booking.getStatus() != BookingStatus.REFUNDED
                     && ((booking.getStatus() == BookingStatus.DEPOSITED)
-
-
-
                         || Boolean.TRUE.equals(booking.getIsDeposit())
-
-
-
-                        || (booking.getNotes() != null && booking.getNotes().contains("DAT_COC_30"))
-
-
-
+                        || (booking.getNotes() != null && booking.getNotes().contains("[DAT_COC_30%]"))
                         || (booking.getTotalPrice() != null && payment != null && payment.getAmount() != null
-
-
-
                             && payment.getAmount().compareTo(booking.getTotalPrice()) < 0));
 
-
-
-            boolean hasDepositHistory = !isDeposit && (
-
-                    (booking.getDepositAmount() != null && booking.getDepositAmount().compareTo(BigDecimal.ZERO) > 0 && booking.getDepositAmount().compareTo(booking.getTotalPrice()) < 0)
-
-                    || (booking.getNotes() != null && (
-
-                        booking.getNotes().toUpperCase().contains("DAT_COC")
-
-                        || booking.getNotes().toUpperCase().contains("COC")
-
-                        || booking.getNotes().toLowerCase().contains("cọc")
-
-                        || booking.getNotes().toLowerCase().contains("tất toán")
-
-                        || booking.getNotes().contains("70%")
-
-                        || booking.getNotes().contains("30%")))
-
-                    || (payment != null && payment.getTransactionId() != null && payment.getTransactionId().startsWith("REMAIN-"))
-
-                    || Boolean.TRUE.equals(booking.getIsDeposit()));
+            boolean hasDepositHistory = BookingFinancialUtils.hasDepositHistory(booking, payment, isDeposit);
 
 
 
@@ -1883,11 +1795,11 @@ public class EmailServiceImpl implements EmailService {
                               + "<tr><td style=\"color: #10b981; font-weight: bold; border-top: 1px dashed #cbd5e1; padding-top: 4px;\">• Số tiền còn lại:</td><td style=\"text-align: right; font-weight: bold; color: #10b981; border-top: 1px dashed #cbd5e1; padding-top: 4px;\">0 đ (Đã tất toán 100% ✔)</td></tr>"
                               + "</table></div></td></tr>"
                           : "")
+                      + (Boolean.TRUE.equals(booking.getVisaOptIn()) && booking.getVisaFee() != null && booking.getVisaFee().compareTo(BigDecimal.ZERO) > 0
+                          ? "<tr><td style=\"padding: 6px 0; color: #64748b;\">Phí dịch vụ ủy quyền Visa:</td><td style=\"padding: 6px 0; text-align: right; font-weight: 600; color: #0f172a;\">" + currencyFormatter.format(booking.getVisaFee()) + " đ</td></tr>"
+                          : "")
                       + "<tr><td colspan=\"2\" style=\"border-top: 1px dashed #cbd5e1; padding-top: 8px; margin-top: 6px;\"></td></tr>"
-
-
-
-                      + "<tr><td style=\"font-size: 14px; font-weight: bold; color: #0f172a;\">TỔNG SỐ TIỀN:</td><td style=\"font-size: 16px; font-weight: 800; color: #0284c7;\">" + totalPriceFormatted + "</td></tr>"
+                      + "<tr><td style=\"font-size: 14px; font-weight: bold; color: #0f172a;\">TỔNG SỐ TIỀN:</td><td style=\"font-size: 16px; font-weight: 800; color: #0284c7; text-align: right;\">" + totalPriceFormatted + "</td></tr>"
 
 
 
@@ -2408,6 +2320,152 @@ public class EmailServiceImpl implements EmailService {
             log.info("Đã gửi email cập nhật trạng thái Visa [{}] tới {}", statusLabel, toEmail);
         } catch (Exception e) {
             log.warn("Không thể gửi email cập nhật Visa tới {}: {}", toEmail, e.getMessage());
+        }
+    }
+
+    @Override
+    @Async
+    public void sendBookingCancellationOrRefundEmail(
+            com.smarttravel.entities.Booking booking,
+            BigDecimal paidAmount,
+            BigDecimal refundedAmount,
+            String reason,
+            boolean isRefund) {
+        if (booking == null) {
+            return;
+        }
+        String toEmail = null;
+        try {
+            toEmail = booking.getContactEmail();
+        } catch (Exception ignored) {}
+        if (toEmail == null || toEmail.isBlank()) {
+            try {
+                if (booking.getUser() != null) {
+                    toEmail = booking.getUser().getEmail();
+                }
+            } catch (Exception ignored) {}
+        }
+        if (toEmail == null || toEmail.isBlank() || !toEmail.contains("@")) {
+            log.warn("Không thể gửi email hủy/hoàn tiền cho đơn {}: Email không hợp lệ ({})", booking.getBookingCode(), toEmail);
+            return;
+        }
+
+        String bookingCode = booking.getBookingCode();
+        BigDecimal totalOrder = booking.getTotalPrice() != null ? booking.getTotalPrice() : BigDecimal.ZERO;
+        BigDecimal paid = paidAmount != null ? paidAmount.max(BigDecimal.ZERO) : BigDecimal.ZERO;
+        BigDecimal refunded = refundedAmount != null ? refundedAmount.max(BigDecimal.ZERO) : BigDecimal.ZERO;
+        BigDecimal retained = paid.subtract(refunded).max(BigDecimal.ZERO);
+
+        NumberFormat currencyFormatter = NumberFormat.getInstance(new Locale("vi", "VN"));
+        String totalFormatted = currencyFormatter.format(totalOrder) + " đ";
+        String paidFormatted = currencyFormatter.format(paid) + " đ";
+        String refundedFormatted = currencyFormatter.format(refunded) + " đ";
+        String retainedFormatted = currencyFormatter.format(retained) + " đ";
+
+        String customerName = "Quý khách";
+        try {
+            if (booking.getContactName() != null && !booking.getContactName().isBlank()) {
+                customerName = booking.getContactName();
+            } else if (booking.getUser() != null && booking.getUser().getFullName() != null) {
+                customerName = booking.getUser().getFullName();
+            }
+        } catch (Exception ignored) {}
+
+        String tourTitle = "Tour Du Lịch Smart Travel";
+        try {
+            if (booking.getTour() != null && booking.getTour().getTitle() != null) {
+                tourTitle = booking.getTour().getTitle();
+            }
+        } catch (Exception ignored) {}
+
+        String departureDateText = "Theo lịch trình đăng ký";
+        try {
+            if (booking.getDepartureDate() != null) {
+                departureDateText = booking.getDepartureDate().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
+            } else if (booking.getTourSchedule() != null && booking.getTourSchedule().getStartDate() != null) {
+                departureDateText = booking.getTourSchedule().getStartDate().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
+            }
+        } catch (Exception ignored) {}
+
+        String actionTime = java.time.LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss dd/MM/yyyy"));
+        String safeReason = (reason != null && !reason.isBlank())
+                ? reason
+                : (isRefund ? "Hoàn tiền theo chính sách hủy tour" : "Hủy đơn đặt tour theo yêu cầu");
+
+        String emailSubject = isRefund
+                ? "💸 [Smart Travel] Xác nhận hoàn tiền đơn đặt tour " + bookingCode
+                : "🚫 [Smart Travel] Xác nhận hủy đơn đặt tour " + bookingCode;
+
+        String headerBg = isRefund
+                ? "linear-gradient(135deg, #047857 0%, #0f766e 100%)"
+                : "linear-gradient(135deg, #be123c 0%, #991b1b 100%)";
+        String headerTitle = isRefund
+                ? "💸 XÁC NHẬN HOÀN TIỀN ĐƠN ĐẶT TOUR"
+                : "🚫 XÁC NHẬN HỦY ĐƠN ĐẶT TOUR";
+        String statusBadgeText = isRefund
+                ? "ĐÃ HOÀN TIỀN (REFUNDED)"
+                : "ĐÃ HỦY ĐƠN (CANCELLED)";
+        String statusBadgeColor = isRefund ? "#10b981" : "#e11d48";
+
+        log.info("==================================================");
+        log.info("{} TỚI: {} - ĐƠN: {} | Đã thu: {} | Đã hoàn: {}",
+                isRefund ? "💸 GỬI EMAIL HOÀN TIỀN" : "🚫 GỬI EMAIL HỦY ĐƠN",
+                toEmail, bookingCode, paidFormatted, refundedFormatted);
+        log.info("==================================================");
+
+        try {
+            MimeMessage message = mailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
+            helper.setFrom(fromEmail, "Smart Travel Support");
+            helper.setTo(toEmail);
+            helper.setSubject(emailSubject);
+
+            String htmlContent = "<div style=\"font-family: 'Segoe UI', Arial, sans-serif; background-color: #f8fafc; padding: 25px 10px; margin: 0;\">"
+                    + "<div style=\"max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.06); border: 1px solid #e2e8f0;\">"
+                    + "<div style=\"background: " + headerBg + "; padding: 24px; text-align: center; color: #ffffff;\">"
+                    + "<h1 style=\"margin: 0; font-size: 20px; font-weight: 700;\">" + headerTitle + "</h1>"
+                    + "<p style=\"margin: 6px 0 0 0; font-size: 12px; opacity: 0.9;\">" + BookingFinancialUtils.COMPANY_LEGAL_NAME + "</p>"
+                    + "</div>"
+                    + "<div style=\"padding: 24px;\">"
+                    + "<p style=\"font-size: 15px; font-weight: 600; color: #0f172a; margin-top: 0;\">Kính gửi " + customerName + ",</p>"
+                    + "<p style=\"font-size: 14px; line-height: 1.6; color: #334155;\">"
+                    + (isRefund
+                        ? "Smart Travel xác nhận đã hoàn tất thủ tục <strong>hoàn tiền</strong> cho đơn đặt tour <strong>" + bookingCode + "</strong> của Quý khách."
+                        : "Smart Travel xác nhận đơn đặt tour <strong>" + bookingCode + "</strong> của Quý khách đã được <strong>hủy thành công</strong> trên hệ thống.")
+                    + "</p>"
+                    + "<div style=\"background-color: #f1f5f9; border-radius: 12px; padding: 16px; margin: 18px 0;\">"
+                    + "<table style=\"width: 100%; font-size: 13px; color: #334155; border-collapse: collapse;\">"
+                    + "<tr><td style=\"padding: 5px 0; color: #64748b; width: 42%;\">Mã đơn hàng:</td><td style=\"padding: 5px 0; text-align: right; font-weight: bold; color: #0284c7; font-family: monospace;\">" + bookingCode + "</td></tr>"
+                    + "<tr><td style=\"padding: 5px 0; color: #64748b;\">Hành trình:</td><td style=\"padding: 5px 0; text-align: right; font-weight: 600; color: #0f172a;\">" + tourTitle + "</td></tr>"
+                    + "<tr><td style=\"padding: 5px 0; color: #64748b;\">Ngày khởi hành:</td><td style=\"padding: 5px 0; text-align: right; color: #0f172a;\">" + departureDateText + "</td></tr>"
+                    + "<tr><td style=\"padding: 5px 0; color: #64748b;\">Thời gian xử lý:</td><td style=\"padding: 5px 0; text-align: right; color: #0f172a;\">" + actionTime + "</td></tr>"
+                    + "<tr><td style=\"padding: 5px 0; color: #64748b;\">Trạng thái:</td><td style=\"padding: 5px 0; text-align: right; font-weight: bold; color: " + statusBadgeColor + ";\">" + statusBadgeText + "</td></tr>"
+                    + "<tr><td colspan=\"2\" style=\"border-top: 1px dashed #cbd5e1; padding-top: 8px;\"></td></tr>"
+                    + "<tr><td style=\"padding: 4px 0; color: #64748b;\">Tổng giá trị đơn ban đầu:</td><td style=\"padding: 4px 0; text-align: right; font-weight: 600; color: #475569;\">" + totalFormatted + "</td></tr>"
+                    + "<tr><td style=\"padding: 4px 0; color: #64748b;\">Số tiền đã thanh toán:</td><td style=\"padding: 4px 0; text-align: right; font-weight: 700; color: #0f172a;\">" + paidFormatted + "</td></tr>"
+                    + "<tr><td style=\"padding: 4px 0; color: #047857; font-weight: bold;\">Số tiền hoàn trả khách:</td><td style=\"padding: 4px 0; text-align: right; font-weight: 800; color: #047857; font-size: 15px;\">" + refundedFormatted + "</td></tr>"
+                    + "<tr><td style=\"padding: 4px 0; color: #be123c;\">Phí hủy / Tiền cọc giữ lại:</td><td style=\"padding: 4px 0; text-align: right; font-weight: 700; color: #be123c;\">" + retainedFormatted + "</td></tr>"
+                    + "</table>"
+                    + "</div>"
+                    + "<div style=\"background-color: #fff7ed; border: 1px solid #fed7aa; border-left: 4px solid #f97316; border-radius: 8px; padding: 12px 14px; font-size: 12px; color: #9a3412; line-height: 1.5; margin-bottom: 18px;\">"
+                    + "<strong>Ghi chú xử lý:</strong> " + safeReason + "<br/>"
+                    + (isRefund
+                        ? "Khoản tiền hoàn (nếu có) sẽ được chuyển về tài khoản thanh toán ban đầu trong vòng 3 - 5 ngày làm việc."
+                        : "Vé điện tử của đơn hàng này đã bị vô hiệu hóa và không còn giá trị check-in. Nếu cần hỗ trợ đối soát hoặc khiếu nại chính sách hoàn tiền, vui lòng liên hệ CSKH.")
+                    + "</div>"
+                    + "<p style=\"font-size: 13px; color: #64748b; text-align: center;\">Hotline hỗ trợ 24/7: <strong style=\"color: #0284c7;\">0941 899 554</strong> • Email: <strong>billing@smarttravel.vn</strong></p>"
+                    + "</div>"
+                    + "<div style=\"background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 14px 20px; text-align: center; font-size: 11px; color: #94a3b8;\">"
+                    + "<p style=\"margin: 0;\">© 2026 " + BookingFinancialUtils.COMPANY_LEGAL_NAME + ".</p>"
+                    + "</div>"
+                    + "</div>"
+                    + "</div>";
+
+            helper.setText(htmlContent, true);
+            dispatchEmail(message, "Smart Travel Support", toEmail, emailSubject, htmlContent, null, null, null, null);
+            log.info("Đã gửi email {} thành công tới: {}", isRefund ? "hoàn tiền" : "hủy đơn", toEmail);
+        } catch (Exception e) {
+            log.error("Không thể gửi email hủy/hoàn tiền tới {}. Lý do: {}", toEmail, e.getMessage());
         }
     }
 

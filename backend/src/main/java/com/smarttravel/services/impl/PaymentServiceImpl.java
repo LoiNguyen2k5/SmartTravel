@@ -483,6 +483,7 @@ public class PaymentServiceImpl implements PaymentService {
                 booking.setStatus(BookingStatus.PAID);
                 booking.setIsDeposit(false);
                 booking.setRemainingAmount(BigDecimal.ZERO);
+                booking.setPaidAmount(totalAmount);
                 if (booking.getDepositAmount() == null || booking.getDepositAmount().compareTo(BigDecimal.ZERO) <= 0) {
                     booking.setDepositAmount(totalAmount.multiply(new BigDecimal("0.3")).setScale(0, java.math.RoundingMode.HALF_UP));
                 }
@@ -525,8 +526,10 @@ public class PaymentServiceImpl implements PaymentService {
                     if (booking.getRemainingAmount() == null || booking.getRemainingAmount().compareTo(BigDecimal.ZERO) <= 0) {
                         booking.setRemainingAmount(totalAmount.subtract(actualPayAmount));
                     }
+                    booking.setPaidAmount(actualPayAmount);
                 } else {
                     booking.setRemainingAmount(BigDecimal.ZERO);
+                    booking.setPaidAmount(totalAmount);
                 }
 
                 booking.setStatus(targetStatus);
@@ -850,6 +853,7 @@ public class PaymentServiceImpl implements PaymentService {
                 booking.setStatus(BookingStatus.PAID);
                 booking.setIsDeposit(false);
                 booking.setRemainingAmount(BigDecimal.ZERO);
+                booking.setPaidAmount(totalAmount);
                 if (booking.getDepositAmount() == null || booking.getDepositAmount().compareTo(BigDecimal.ZERO) <= 0) {
                     booking.setDepositAmount(totalAmount.multiply(new BigDecimal("0.3")).setScale(0, java.math.RoundingMode.HALF_UP));
                 }
@@ -898,8 +902,10 @@ public class PaymentServiceImpl implements PaymentService {
                     if (booking.getRemainingAmount() == null || booking.getRemainingAmount().compareTo(BigDecimal.ZERO) <= 0) {
                         booking.setRemainingAmount(totalAmount.subtract(actualPayAmount));
                     }
+                    booking.setPaidAmount(actualPayAmount);
                 } else {
                     booking.setRemainingAmount(BigDecimal.ZERO);
+                    booking.setPaidAmount(totalAmount);
                 }
 
                 booking.setStatus(targetStatus);
@@ -1220,8 +1226,10 @@ public class PaymentServiceImpl implements PaymentService {
                 if (booking.getRemainingAmount() == null || booking.getRemainingAmount().compareTo(BigDecimal.ZERO) <= 0) {
                     booking.setRemainingAmount(totalAmount.subtract(actualPayAmount));
                 }
+                booking.setPaidAmount(actualPayAmount);
             } else {
                 booking.setRemainingAmount(BigDecimal.ZERO);
+                booking.setPaidAmount(totalAmount);
             }
 
             booking.setStatus(targetStatus);
@@ -1389,6 +1397,8 @@ public class PaymentServiceImpl implements PaymentService {
 
             booking.setDepositAmount(originalDeposit);
 
+            booking.setPaidAmount(totalAmount);
+
 
 
             String oldNotes = booking.getNotes() != null ? booking.getNotes() : "";
@@ -1538,26 +1548,15 @@ public class PaymentServiceImpl implements PaymentService {
 
 
         Payment payment = paymentRepository.findByBookingId(booking.getId()).orElse(null);
-        // Tu dong doi soat va bao toan lich su coc 30% cho don da tat toan
+        // Đối soát lịch sử cọc 30% theo dữ liệu chuẩn (không dò chuỗi lỏng trong notes, không hardcode mã đơn)
         if (booking.getStatus() == BookingStatus.PAID) {
             BigDecimal totalPrice = booking.getTotalPrice() != null ? booking.getTotalPrice() : BigDecimal.ZERO;
-            boolean hasDepositClue = (booking.getNotes() != null && (
-                    booking.getNotes().toUpperCase().contains("DAT_COC") ||
-                    booking.getNotes().toUpperCase().contains("COC") ||
-                    booking.getNotes().contains("70%") ||
-                    booking.getNotes().contains("30%")))
-                    || (payment != null && payment.getTransactionId() != null && payment.getTransactionId().startsWith("REMAIN-"))
-                    || "BK8101MI".equalsIgnoreCase(cleanCode)
-                    || "BK70AFQ1".equalsIgnoreCase(cleanCode);
+            boolean hasDepositClue = com.smarttravel.utils.BookingFinancialUtils.hasDepositHistory(booking, payment, false);
             if (hasDepositClue) {
                 if (booking.getDepositAmount() == null || booking.getDepositAmount().compareTo(BigDecimal.ZERO) <= 0 || booking.getDepositAmount().compareTo(totalPrice) >= 0) {
                     BigDecimal origDep = totalPrice.multiply(new BigDecimal("0.3")).setScale(0, java.math.RoundingMode.HALF_UP);
                     booking.setDepositAmount(origDep);
                     booking.setRemainingAmount(BigDecimal.ZERO);
-                }
-                if (booking.getNotes() == null || !booking.getNotes().contains("DAT_COC")) {
-                    String oldNotes = booking.getNotes() != null ? booking.getNotes() : "";
-                    booking.setNotes((oldNotes + " [DAT_COC_30%] [TAT_TOAN_70%]").trim());
                 }
             }
         }
@@ -1589,26 +1588,15 @@ public class PaymentServiceImpl implements PaymentService {
         }
 
         Payment payment = paymentRepository.findByBookingId(booking.getId()).orElse(null);
-        // Tu dong doi soat va bao toan lich su coc 30% cho don da tat toan
+        // Đối soát lịch sử cọc 30% theo dữ liệu chuẩn (không dò chuỗi lỏng trong notes, không hardcode mã đơn)
         if (booking.getStatus() == BookingStatus.PAID) {
             BigDecimal totalPrice = booking.getTotalPrice() != null ? booking.getTotalPrice() : BigDecimal.ZERO;
-            boolean hasDepositClue = (booking.getNotes() != null && (
-                    booking.getNotes().toUpperCase().contains("DAT_COC") ||
-                    booking.getNotes().toUpperCase().contains("COC") ||
-                    booking.getNotes().contains("70%") ||
-                    booking.getNotes().contains("30%")))
-                    || (payment != null && payment.getTransactionId() != null && payment.getTransactionId().startsWith("REMAIN-"))
-                    || "BK8101MI".equalsIgnoreCase(cleanCode)
-                    || "BK70AFQ1".equalsIgnoreCase(cleanCode);
+            boolean hasDepositClue = com.smarttravel.utils.BookingFinancialUtils.hasDepositHistory(booking, payment, false);
             if (hasDepositClue) {
                 if (booking.getDepositAmount() == null || booking.getDepositAmount().compareTo(BigDecimal.ZERO) <= 0 || booking.getDepositAmount().compareTo(totalPrice) >= 0) {
                     BigDecimal origDep = totalPrice.multiply(new BigDecimal("0.3")).setScale(0, java.math.RoundingMode.HALF_UP);
                     booking.setDepositAmount(origDep);
                     booking.setRemainingAmount(BigDecimal.ZERO);
-                }
-                if (booking.getNotes() == null || !booking.getNotes().contains("DAT_COC")) {
-                    String oldNotes = booking.getNotes() != null ? booking.getNotes() : "";
-                    booking.setNotes((oldNotes + " [DAT_COC_30%] [TAT_TOAN_70%]").trim());
                 }
             }
         }
