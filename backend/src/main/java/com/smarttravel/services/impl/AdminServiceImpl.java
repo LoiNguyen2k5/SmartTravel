@@ -160,6 +160,10 @@ public class AdminServiceImpl implements AdminService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", "id", userId));
 
+        if (Boolean.FALSE.equals(user.getEmailVerified())) {
+            throw new BadRequestException("Tài khoản này chưa xác thực mã OTP qua email, không thể mở khóa bỏ qua bước OTP.");
+        }
+
         boolean targetStatus = enabled != null ? enabled : !Boolean.TRUE.equals(user.getEnabled());
         boolean isAdminAccount = user.getRoles() != null
                 && user.getRoles().stream().anyMatch(r -> r.getName() == RoleEnum.ROLE_ADMIN);
@@ -181,6 +185,7 @@ public class AdminServiceImpl implements AdminService {
                 .phone(updated.getPhone())
                 .avatarUrl(updated.getAvatarUrl())
                 .enabled(updated.getEnabled())
+                .emailVerified(!Boolean.FALSE.equals(updated.getEmailVerified()))
                 .createdAt(updated.getCreatedAt())
                 .roles(roleNames)
                 .build();
@@ -193,6 +198,14 @@ public class AdminServiceImpl implements AdminService {
                 .orElseThrow(() -> new ResourceNotFoundException("Tour", "id", tourId));
 
         tour.setStatus(request.getStatus());
+        if (request.getStatus() == TourStatus.REJECTED) {
+            String reason = request.getReason() != null && !request.getReason().isBlank()
+                    ? request.getReason().trim()
+                    : "Nội dung hoặc hình ảnh tour chưa đáp ứng tiêu chuẩn kiểm duyệt của Smart Travel.";
+            tour.setRejectionReason(reason);
+        } else if (request.getStatus() == TourStatus.ACTIVE || request.getStatus() == TourStatus.APPROVED) {
+            tour.setRejectionReason(null);
+        }
         Tour saved = tourRepository.save(tour);
         return mapToTourResponse(saved);
     }
@@ -317,6 +330,7 @@ public class AdminServiceImpl implements AdminService {
                 .remainingSeats(tour.getRemainingSeats())
                 .viewCount(tour.getViewCount())
                 .status(tour.getStatus())
+                .rejectionReason(tour.getRejectionReason())
                 .vendorId(tour.getVendor() != null ? tour.getVendor().getId() : null)
                 .vendorName(tour.getVendor() != null ? tour.getVendor().getFullName() : null)
                 .destinationId(tour.getDestination() != null ? tour.getDestination().getId() : null)
@@ -352,6 +366,7 @@ public class AdminServiceImpl implements AdminService {
                 .hiddenByCustomer(Boolean.TRUE.equals(booking.getHiddenByCustomer()))
                 .cancelledAt(booking.getCancelledAt())
                 .cancellationReason(booking.getCancellationReason())
+                .cancelledBy(booking.getCancelledBy())
                 .singleRoomSurcharge(booking.getSingleRoomSurcharge())
                 .singleRoomSurchargeAmount(booking.getSingleRoomSurchargeAmount())
                 .roomAllocation(booking.getRoomAllocation())

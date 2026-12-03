@@ -69,8 +69,16 @@ app:
     allowed-headers: "*"
     allow-credentials: true
 
+  frontend:
+    url: ${FRONTEND_URL:https://smart-travel-tan.vercel.app}
+
   vnpay:
-    vnp_ReturnUrl: ${VNPAY_RETURN_URL:http://localhost:5173/payment-result}
+    vnp_ReturnUrl: ${VNPAY_RETURN_URL:https://smart-travel-tan.vercel.app/payment-result}
+
+  cloudinary:
+    cloud-name: ${CLOUDINARY_CLOUD_NAME:}
+    api-key: ${CLOUDINARY_API_KEY:}
+    api-secret: ${CLOUDINARY_API_SECRET:}
 
   sepay:
     # Cấu hình qua env SEPAY_API_TOKEN (Render) hoặc application-local.yml (Local)

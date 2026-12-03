@@ -264,7 +264,7 @@ export const PaymentQrModal: React.FC<PaymentQrModalProps> = ({
 
     const randomOtp = Math.floor(100000 + Math.random() * 900000).toString();
     setGeneratedOtp(randomOtp);
-    setOtpCode(randomOtp);
+    setOtpCode('');
     setOtpStep(true);
   };
 
@@ -561,6 +561,9 @@ export const PaymentQrModal: React.FC<PaymentQrModalProps> = ({
 
               {!otpStep ? (
                 <div className="bg-[#FAF8F5] rounded-2xl p-4 space-y-3 border border-[#E6E1DA] text-xs">
+                  <div className="rounded-xl bg-amber-50 border border-amber-300 px-3 py-2 text-[11px] text-amber-900 leading-relaxed">
+                    <strong className="uppercase text-amber-800">[Chế độ mô phỏng Sandbox đồ án]</strong> Khi vận hành thực tế chuẩn <strong>PCI-DSS</strong>, hệ thống chuyển hướng (Hosted Checkout) sang cổng VNPay/Stripe/OnePay để ngân hàng xử lý thẻ &amp; 3D-Secure OTP — không nhập trực tiếp số thẻ thật. Vui lòng chỉ dùng số thẻ kiểm thử (VD: <span className="font-mono font-bold">4242 4242 4242 4242</span>).
+                  </div>
                   <div>
                     <label className="block text-[#475569] font-semibold mb-1">
                       Số thẻ quốc tế (16 số Visa / MasterCard / JCB) *

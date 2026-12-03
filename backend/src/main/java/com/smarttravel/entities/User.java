@@ -36,6 +36,10 @@ public class User extends BaseEntity {
     @Column(name = "enabled", nullable = false)
     private Boolean enabled = true;
 
+    @Builder.Default
+    @Column(name = "email_verified")
+    private Boolean emailVerified = true;
+
     @Column(name = "settled_gross_amount", precision = 14, scale = 2)
     private BigDecimal settledGrossAmount;
 

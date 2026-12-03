@@ -37,7 +37,7 @@ public class UserPrincipal implements UserDetails {
                 user.getFullName(),
                 user.getEmail(),
                 user.getPassword(),
-                !Boolean.FALSE.equals(user.getEnabled()),
+                !Boolean.FALSE.equals(user.getEnabled()) && !Boolean.FALSE.equals(user.getEmailVerified()),
                 authorities
         );
     }

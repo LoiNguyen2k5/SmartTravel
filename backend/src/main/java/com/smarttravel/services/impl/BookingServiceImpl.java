@@ -405,6 +405,7 @@ public class BookingServiceImpl implements BookingService {
         booking.setRefundedAmount(currentRefunded);
         booking.setStatus(BookingStatus.CANCELLED);
         booking.setCancelledAt(LocalDateTime.now());
+        booking.setCancelledBy(isOwner ? "CUSTOMER" : (isAdmin ? "ADMIN" : "VENDOR"));
         if (booking.getCancellationReason() == null || booking.getCancellationReason().isBlank()) {
             booking.setCancellationReason(effectivePaid.compareTo(BigDecimal.ZERO) > 0
                     ? "Khách hàng hủy đơn sau khi đã thanh toán/đặt cọc (theo chính sách hủy tour)"
@@ -575,8 +576,28 @@ public class BookingServiceImpl implements BookingService {
     @Override
     @Transactional
     public BookingResponse updateBookingStatus(Long id, BookingStatus status) {
+        return updateBookingStatus(id, status, null, null);
+    }
+
+    @Override
+    @Transactional
+    public BookingResponse updateBookingStatus(Long id, BookingStatus status, String reason, String actorEmail) {
         Booking booking = bookingRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking", "id", id));
+
+        String actorRole = "VENDOR";
+        if (actorEmail != null && !actorEmail.isBlank()) {
+            User actor = userRepository.findByEmail(actorEmail)
+                    .orElseThrow(() -> new ResourceNotFoundException("User", "email", actorEmail));
+            boolean isAdmin = hasRole(actor, RoleEnum.ROLE_ADMIN);
+            boolean isTourVendor = booking.getTour() != null
+                    && booking.getTour().getVendor() != null
+                    && booking.getTour().getVendor().getId().equals(actor.getId());
+            if (!isAdmin && !isTourVendor) {
+                throw new ForbiddenException("Bạn không có quyền cập nhật trạng thái đơn đặt tour của đại lý khác.");
+            }
+            actorRole = isAdmin ? "ADMIN" : "VENDOR";
+        }
 
         BookingStatus previous = booking.getStatus();
         if (status == BookingStatus.CANCELLED && (previous == BookingStatus.CHECKED_IN || previous == BookingStatus.COMPLETED)) {
@@ -594,8 +615,11 @@ public class BookingServiceImpl implements BookingService {
             if (booking.getCancelledAt() == null) {
                 booking.setCancelledAt(LocalDateTime.now());
             }
-            if (booking.getCancellationReason() == null || booking.getCancellationReason().isBlank()) {
-                booking.setCancellationReason("Đại lý / Quản trị viên xác nhận hủy đơn đặt tour");
+            booking.setCancelledBy(actorRole);
+            if (reason != null && !reason.isBlank()) {
+                booking.setCancellationReason(reason.trim());
+            } else if (booking.getCancellationReason() == null || booking.getCancellationReason().isBlank()) {
+                booking.setCancellationReason("Đại lý / Quản trị viên thông báo hủy đơn đặt tour (Khách hàng được hoàn 100% số tiền đã thanh toán)");
             }
         } else if (status == BookingStatus.PAID || status == BookingStatus.CONFIRMED || status == BookingStatus.COMPLETED) {
             if (booking.getPaidAmount() == null || booking.getPaidAmount().compareTo(booking.getTotalPrice()) < 0) {
@@ -739,6 +763,7 @@ public class BookingServiceImpl implements BookingService {
                 .hiddenByCustomer(Boolean.TRUE.equals(b.getHiddenByCustomer()))
                 .cancelledAt(b.getCancelledAt())
                 .cancellationReason(b.getCancellationReason())
+                .cancelledBy(b.getCancelledBy())
                 .notes(b.getNotes())
                 .vendorId(tour != null && tour.getVendor() != null ? tour.getVendor().getId() : null)
                 .vendorName(tour != null && tour.getVendor() != null ? tour.getVendor().getFullName() : null)

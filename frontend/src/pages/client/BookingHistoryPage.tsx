@@ -457,7 +457,11 @@ export const BookingHistoryPage: React.FC = () => {
                   key={b.id}
                   className="bg-white rounded-3xl border border-[#E6E1DA] shadow-card hover:border-[#CBD5E1] transition-all duration-300 overflow-hidden flex flex-col md:flex-row group"
                 >
-                  <div className="md:w-56 h-48 md:h-auto bg-white overflow-hidden flex-shrink-0 relative">
+                  <div
+                    onClick={() => b.tourId && navigate(`/tours/${b.tourId}`)}
+                    title="Xem chi tiết tour"
+                    className="md:w-56 h-48 md:h-auto bg-white overflow-hidden flex-shrink-0 relative cursor-pointer"
+                  >
                     <img
                       src={
                         b.tourThumbnailUrl ||
@@ -495,9 +499,23 @@ export const BookingHistoryPage: React.FC = () => {
                         </span>
                       </div>
 
-                      <h3 className="text-base font-extrabold text-[#0F172A] uppercase leading-snug group-hover:text-[#0B3B49] transition-colors">
-                        {b.tourTitle}
-                      </h3>
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <h3
+                          onClick={() => b.tourId && navigate(`/tours/${b.tourId}`)}
+                          className="text-base font-extrabold text-[#0F172A] uppercase leading-snug hover:text-[#0D9488] hover:underline transition-colors cursor-pointer"
+                        >
+                          {b.tourTitle}
+                        </h3>
+                        {b.tourId && (
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/tours/${b.tourId}`)}
+                            className="shrink-0 text-[11px] font-bold text-[#0D9488] hover:text-[#0B3B49] hover:underline cursor-pointer"
+                          >
+                            Xem chi tiết tour →
+                          </button>
+                        )}
+                      </div>
 
                       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs text-[#475569] pt-1">
                         <div>
@@ -576,8 +594,13 @@ export const BookingHistoryPage: React.FC = () => {
                       {isCancelledOrRefunded && (
                         <div className="mt-3 bg-rose-50/70 border border-rose-200 rounded-xl p-3.5 text-xs space-y-1.5">
                           <div className="font-bold text-rose-800 flex flex-wrap items-center justify-between gap-2">
-                            <span>
+                            <span className="flex flex-wrap items-center gap-2">
                               {b.status === 'REFUNDED' ? 'Đã xử lý hủy đơn & hoàn tiền' : 'Đơn hàng đã bị hủy'}
+                              {(b.cancelledBy === 'VENDOR' || b.cancelledBy === 'ADMIN') && (
+                                <span className="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold">
+                                  Hủy bởi Đại lý • Đủ điều kiện hoàn 100%
+                                </span>
+                              )}
                             </span>
                             {b.cancelledAt && (
                               <span className="text-[11px] font-medium text-rose-600">

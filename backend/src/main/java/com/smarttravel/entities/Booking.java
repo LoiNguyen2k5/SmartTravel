@@ -111,6 +111,9 @@ public class Booking extends BaseEntity {
     @Column(name = "cancellation_reason", length = 500)
     private String cancellationReason;
 
+    @Column(name = "cancelled_by", length = 20)
+    private String cancelledBy;
+
     @Column(name = "notes", columnDefinition = "TEXT")
     private String notes;
 

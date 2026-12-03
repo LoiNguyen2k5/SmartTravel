@@ -16,6 +16,7 @@ export interface User {
   phone?: string;
   avatarUrl?: string;
   enabled: boolean;
+  emailVerified?: boolean;
   createdAt?: string;
   roles: string[];
 }

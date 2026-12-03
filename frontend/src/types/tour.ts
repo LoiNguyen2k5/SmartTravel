@@ -41,6 +41,7 @@ export interface Tour {
   remainingSeats?: number;
   viewCount?: number;
   status: TourStatus;
+  rejectionReason?: string;
   maxGroupSize?: number;
   vendorId?: number;
   vendorName?: string;
@@ -90,6 +91,10 @@ export interface TourCreateRequest {
   destinationId?: number;
   category?: TourCategory;
   tourCode?: string;
+  includedServices?: string;
+  excludedServices?: string;
+  cancellationPolicy?: string;
+  itineraryDetails?: string;
   remainingSeats?: number;
   visaTemplateId?: number | null;
   clearVisaTemplate?: boolean;

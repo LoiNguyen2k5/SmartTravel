@@ -11,7 +11,6 @@ import {
   Facebook,
   Instagram,
   Phone,
-  MapPin,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { aiService, ChatMessage } from '../../services/aiService';
@@ -228,26 +227,15 @@ export const AiChatWidget: React.FC = () => {
         >
           <Phone className="h-4 w-4 sm:h-5 sm:w-5 fill-white" />
         </a>
-
-        {/* 6. GOOGLE MAPS */}
-        <a
-          href="https://maps.google.com"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="h-10 w-10 sm:h-11 sm:w-11 rounded-2xl bg-slate-800 text-sky-400 flex items-center justify-center shadow-2xl hover:scale-110 active:scale-95 transition-all border border-white/20"
-          title="Địa chỉ công ty"
-        >
-          <MapPin className="h-4 w-4 sm:h-5 sm:w-5" />
-        </a>
         </div>
 
-        {/* Mobile-only compact toggle for Zalo / FB / IG / Hotline / Map */}
+        {/* Mobile-only compact toggle for Zalo / FB / IG / Hotline */}
         {!isOpen && (
           <button
             type="button"
             onClick={() => setMobileSocialOpen((prev) => !prev)}
             className="sm:hidden h-10 w-10 rounded-2xl bg-[#D95D39] text-white flex items-center justify-center shadow-xl border border-white/25 active:scale-95 transition-all cursor-pointer"
-            title={mobileSocialOpen ? 'Thu gọn kênh liên hệ' : 'Mở kênh liên hệ (Zalo, FB, Hotline, Bản đồ)'}
+            title={mobileSocialOpen ? 'Thu gọn kênh liên hệ' : 'Mở kênh liên hệ (Zalo, FB, IG, Hotline)'}
             aria-label="Mở kênh liên hệ nhanh"
           >
             {mobileSocialOpen ? <X className="h-4 w-4" /> : <Phone className="h-4 w-4 fill-white" />}
@@ -391,12 +379,12 @@ export const AiChatWidget: React.FC = () => {
           </div>
 
           {/* QUICK PROMPTS CHIPS */}
-          <div className="border-t border-slate-100 bg-white px-3 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <div className="border-t border-slate-100 bg-white px-3 py-2 flex flex-wrap items-center gap-1.5">
             {QUICK_PROMPTS.map((chip, idx) => (
               <button
                 key={idx}
                 onClick={() => handleSend(chip.prompt)}
-                className="whitespace-nowrap rounded-xl bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 border border-slate-200/60 px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition flex-shrink-0"
+                className="rounded-xl bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 border border-slate-200/60 px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition cursor-pointer"
               >
                 {chip.label}
               </button>

@@ -56,10 +56,11 @@ export const TourManagementPage: React.FC = () => {
       setActionLoadingId(tourId);
       const res = await adminService.moderateTour(tourId, status, reason);
       if (res.data) {
-        setTours(prev => prev.map(t => t.id === tourId ? { ...t, status } : t));
+        setTours(prev => prev.map(t => t.id === tourId ? { ...t, ...res.data } : t));
         if (inspectTour && inspectTour.id === tourId) {
-          setInspectTour({ ...inspectTour, status });
+          setInspectTour({ ...inspectTour, ...res.data });
         }
+        window.dispatchEvent(new Event('smarttravel_admin_alerts_updated'));
       }
       setInspectTour(null);
       setShowRejectInput(false);
@@ -394,6 +395,14 @@ export const TourManagementPage: React.FC = () => {
                     <p className="text-[#475569] leading-relaxed">{inspectTour.excludedServices}</p>
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Existing Rejection Reason Display */}
+            {inspectTour.status === TourStatus.REJECTED && inspectTour.rejectionReason && (
+              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
+                <span className="font-extrabold block mb-0.5">Lý do từ chối đã gửi cho Vendor:</span>
+                <span>{inspectTour.rejectionReason}</span>
               </div>
             )}
 

@@ -27,6 +27,7 @@ export const VendorSchedulesPage: React.FC = () => {
   const [minSeats, setMinSeats] = useState(10);
   const [maxSeats, setMaxSeats] = useState(40);
   const [seasonalNote, setSeasonalNote] = useState('Khởi hành định kỳ');
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     fetchTours();
@@ -63,11 +64,53 @@ export const VendorSchedulesPage: React.FC = () => {
     setSchedules(items);
   };
 
+  const selectedTour = tours.find((t) => t.id === selectedTourId);
+  const selectedTourLeadDays = getBookingCutoffDays(selectedTour?.category, {
+    requiresVisa: selectedTour?.requiresVisa,
+    visaProcessingDays: selectedTour?.visaProcessingDays,
+    visaBufferDays: selectedTour?.visaBufferDays,
+  });
+
+  const formatYmd = (d: Date) => {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+
+  const todayDate = new Date();
+  todayDate.setHours(0, 0, 0, 0);
+  const todayYmd = formatYmd(todayDate);
+  const minStartDateObj = new Date(todayDate);
+  minStartDateObj.setDate(minStartDateObj.getDate() + selectedTourLeadDays);
+  const minAllowedStartDate = formatYmd(minStartDateObj);
+
+  const recommendedLeadDays =
+    selectedTour?.requiresVisa || selectedTour?.category === 'NUOC_NGOAI' ? 20 : 15;
+
+  const daysUntilSelectedStart = (() => {
+    if (!startDate) return null;
+    const picked = new Date(`${startDate}T00:00:00`);
+    if (isNaN(picked.getTime())) return null;
+    return Math.round((picked.getTime() - todayDate.getTime()) / 86400000);
+  })();
+
   const handleAddSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
     if (!startDate || !endDate || !selectedTourId) return;
+    if (startDate < todayYmd) {
+      setFormError('Ngày khởi hành không được nằm trong quá khứ.');
+      return;
+    }
+    if (startDate < minAllowedStartDate) {
+      setFormError(
+        `Ngày khởi hành quá sát hiện tại. Tour này yêu cầu mở lịch trước tối thiểu ${selectedTourLeadDays} ngày (từ ${minAllowedStartDate} trở đi) để kịp chốt dịch vụ & hồ sơ.`
+      );
+      return;
+    }
     if (endDate < startDate) {
-      alert('Ngày kết thúc phải lớn hơn hoặc bằng ngày khởi hành!');
+      setFormError('Ngày kết thúc phải lớn hơn hoặc bằng ngày khởi hành.');
       return;
     }
 
@@ -86,7 +129,7 @@ export const VendorSchedulesPage: React.FC = () => {
       setSeasonalNote('Khởi hành định kỳ');
     } catch (err: any) {
       console.error('Lỗi thêm lịch khởi hành:', err);
-      alert(err?.response?.data?.message || 'Không thể thêm lịch khởi hành.');
+      setFormError(err?.response?.data?.message || 'Không thể thêm lịch khởi hành.');
     }
   };
 
@@ -132,13 +175,6 @@ export const VendorSchedulesPage: React.FC = () => {
       setCompletingId(null);
     }
   };
-
-  const selectedTour = tours.find((t) => t.id === selectedTourId);
-  const selectedTourLeadDays = getBookingCutoffDays(selectedTour?.category, {
-    requiresVisa: selectedTour?.requiresVisa,
-    visaProcessingDays: selectedTour?.visaProcessingDays,
-    visaBufferDays: selectedTour?.visaBufferDays,
-  });
 
   // Compute status for all schedules
   const enrichedSchedules = schedules.map((s) => {
@@ -236,23 +272,56 @@ export const VendorSchedulesPage: React.FC = () => {
               </h3>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Ngày khởi hành *</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Ngày khởi hành * <span className="text-[10px] font-normal text-slate-500">(từ {minAllowedStartDate})</span>
+                </label>
                 <input
                   type="date"
                   required
+                  min={minAllowedStartDate}
                   value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
+                  onChange={(e) => {
+                    setFormError(null);
+                    const nextStart = e.target.value;
+                    setStartDate(nextStart);
+                    if (nextStart && selectedTour?.durationDays && (!endDate || endDate < nextStart)) {
+                      const autoEnd = new Date(`${nextStart}T00:00:00`);
+                      if (!isNaN(autoEnd.getTime())) {
+                        autoEnd.setDate(autoEnd.getDate() + Math.max(0, selectedTour.durationDays - 1));
+                        setEndDate(formatYmd(autoEnd));
+                      }
+                    }
+                  }}
                   className="w-full rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold focus:border-emerald-500 focus:outline-none"
                 />
               </div>
+
+              {formError && (
+                <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-[11px] font-semibold text-rose-700">
+                  {formError}
+                </div>
+              )}
+
+              {!formError &&
+                daysUntilSelectedStart !== null &&
+                daysUntilSelectedStart >= selectedTourLeadDays &&
+                daysUntilSelectedStart < recommendedLeadDays && (
+                  <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] font-medium text-amber-800">
+                    Lưu ý mở bán lý tưởng: Đợt này cách ngày đi <strong>{daysUntilSelectedStart} ngày</strong>. Khuyến nghị mở lịch trước ít nhất <strong>{recommendedLeadDays} ngày</strong> để đảm bảo đủ thời gian gom đoàn.
+                  </div>
+                )}
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Ngày kết thúc *</label>
                 <input
                   type="date"
                   required
+                  min={startDate || minAllowedStartDate}
                   value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
+                  onChange={(e) => {
+                    setFormError(null);
+                    setEndDate(e.target.value);
+                  }}
                   className="w-full rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold focus:border-emerald-500 focus:outline-none"
                 />
               </div>

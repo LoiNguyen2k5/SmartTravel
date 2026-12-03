@@ -140,6 +140,12 @@ public class TourServiceImpl implements TourService {
             tour.setVisaTemplate(tpl);
         }
 
+        // Nếu Vendor chỉnh sửa lại tour từng bị Admin từ chối -> chuyển sang chờ duyệt lại và xóa lý do từ chối cũ
+        if (!isAdmin && tour.getStatus() == TourStatus.REJECTED) {
+            tour.setStatus(TourStatus.PENDING_APPROVAL);
+            tour.setRejectionReason(null);
+        }
+
         Tour saved = tourRepository.save(tour);
         return mapToTourResponse(saved);
     }
@@ -296,6 +302,7 @@ public class TourServiceImpl implements TourService {
                 .remainingSeats(tour.getRemainingSeats() != null ? tour.getRemainingSeats() : 20)
                 .viewCount(tour.getViewCount() != null ? tour.getViewCount() : 100)
                 .status(tour.getStatus())
+                .rejectionReason(tour.getRejectionReason())
                 .vendorId(tour.getVendor() != null ? tour.getVendor().getId() : null)
                 .vendorName(tour.getVendor() != null ? tour.getVendor().getFullName() : null)
                 .destinationId(tour.getDestination() != null ? tour.getDestination().getId() : null)

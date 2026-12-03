@@ -104,6 +104,17 @@ public class EmailServiceImpl implements EmailService {
     @Value("${app.brevo.sender-email:}")
     private String brevoSenderEmail;
 
+    @Value("${app.frontend.url:https://smart-travel-tan.vercel.app}")
+    private String frontendUrl;
+
+    private String getFrontendBaseUrl() {
+        if (frontendUrl == null || frontendUrl.isBlank()) {
+            return "https://smart-travel-tan.vercel.app";
+        }
+        String trimmed = frontendUrl.trim();
+        return trimmed.endsWith("/") ? trimmed.substring(0, trimmed.length() - 1) : trimmed;
+    }
+
     /**
      * Gửi email qua Brevo HTTPS API (cổng 443) khi có BREVO_API_KEY để vượt giới hạn chặn SMTP trên Render Free;
      * giữ nguyên JavaMailSender SMTP khi chạy local không cấu hình Brevo.
@@ -2066,7 +2077,7 @@ public class EmailServiceImpl implements EmailService {
 
 
 
-                    + "<a href=\"http://localhost:5173/vendor\" style=\"display: inline-block; background-color: #0284c7; color: #ffffff; padding: 12px 28px; border-radius: 8px; text-decoration: none; font-weight: bold; font-size: 14px;\">Truy Cập Kênh Nhà Cung Cấp Ngay</a>"
+                    + "<a href=\"" + getFrontendBaseUrl() + "/vendor\" style=\"display: inline-block; background-color: #0284c7; color: #ffffff; padding: 12px 28px; border-radius: 8px; text-decoration: none; font-weight: bold; font-size: 14px;\">Truy Cập Kênh Nhà Cung Cấp Ngay</a>"
 
 
 
@@ -2245,7 +2256,7 @@ public class EmailServiceImpl implements EmailService {
 
 
 
-                    + "<a href=\"http://localhost:5173/become-vendor\" style=\"display: inline-block; background-color: #e11d48; color: #ffffff; padding: 12px 28px; border-radius: 8px; text-decoration: none; font-weight: bold; font-size: 14px;\">Cập Nhật Lại Hồ Sơ</a>"
+                    + "<a href=\"" + getFrontendBaseUrl() + "/become-vendor\" style=\"display: inline-block; background-color: #e11d48; color: #ffffff; padding: 12px 28px; border-radius: 8px; text-decoration: none; font-weight: bold; font-size: 14px;\">Cập Nhật Lại Hồ Sơ</a>"
 
 
 
@@ -2312,7 +2323,7 @@ public class EmailServiceImpl implements EmailService {
                     + "<p style=\"font-size:15px;\">Trạng thái hiện tại: <strong style=\"color:#0284c7;\">" + statusLabel + "</strong></p>"
                     + noteBlock
                     + "<p style=\"font-size:13px;color:#475569;\">Lưu ý: Mọi quyết định xét duyệt và cấp thị thực đều do Đại sứ quán / Lãnh sự quán thực hiện trực tiếp. Chuyên viên Đại lý chỉ đóng vai trò sơ duyệt bản mềm, nộp hộ hồ sơ theo đoàn và cập nhật kết quả trả về để Quý khách tiện theo dõi.</p>"
-                    + "<div style=\"margin-top:24px;text-align:center;\"><a href=\"http://localhost:5173/my-bookings\" style=\"display:inline-block;background-color:#0284c7;color:#ffffff;padding:10px 22px;border-radius:8px;text-decoration:none;font-weight:bold;\">Xem Chi Tiết Hồ Sơ</a></div>"
+                    + "<div style=\"margin-top:24px;text-align:center;\"><a href=\"" + getFrontendBaseUrl() + "/my-bookings\" style=\"display:inline-block;background-color:#0284c7;color:#ffffff;padding:10px 22px;border-radius:8px;text-decoration:none;font-weight:bold;\">Xem Chi Tiết Hồ Sơ</a></div>"
                     + "</div>";
 
             helper.setText(htmlContent, true);
@@ -2420,6 +2431,12 @@ public class EmailServiceImpl implements EmailService {
             helper.setTo(toEmail);
             helper.setSubject(emailSubject);
 
+            String cancelIntro = isRefund
+                    ? "Smart Travel xác nhận đã hoàn tất thủ tục <strong>hoàn tiền</strong> cho đơn đặt tour <strong>" + bookingCode + "</strong> của Quý khách."
+                    : ("VENDOR".equalsIgnoreCase(booking.getCancelledBy()) || "ADMIN".equalsIgnoreCase(booking.getCancelledBy())
+                        ? "Đại lý phụ trách / Ban Quản Trị Smart Travel xin chân thành xin lỗi và thông báo đơn đặt tour <strong>" + bookingCode + "</strong> của Quý khách đã được <strong>hủy theo thông báo từ nhà cung cấp</strong>. Nếu Quý khách đã thanh toán hoặc đặt cọc, Quý khách đủ điều kiện <strong>hoàn lại 100% số tiền đã đóng</strong>."
+                        : "Smart Travel xác nhận đơn đặt tour <strong>" + bookingCode + "</strong> của Quý khách đã được <strong>hủy thành công</strong> trên hệ thống.");
+
             String htmlContent = "<div style=\"font-family: 'Segoe UI', Arial, sans-serif; background-color: #f8fafc; padding: 25px 10px; margin: 0;\">"
                     + "<div style=\"max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.06); border: 1px solid #e2e8f0;\">"
                     + "<div style=\"background: " + headerBg + "; padding: 24px; text-align: center; color: #ffffff;\">"
@@ -2429,9 +2446,7 @@ public class EmailServiceImpl implements EmailService {
                     + "<div style=\"padding: 24px;\">"
                     + "<p style=\"font-size: 15px; font-weight: 600; color: #0f172a; margin-top: 0;\">Kính gửi " + customerName + ",</p>"
                     + "<p style=\"font-size: 14px; line-height: 1.6; color: #334155;\">"
-                    + (isRefund
-                        ? "Smart Travel xác nhận đã hoàn tất thủ tục <strong>hoàn tiền</strong> cho đơn đặt tour <strong>" + bookingCode + "</strong> của Quý khách."
-                        : "Smart Travel xác nhận đơn đặt tour <strong>" + bookingCode + "</strong> của Quý khách đã được <strong>hủy thành công</strong> trên hệ thống.")
+                    + cancelIntro
                     + "</p>"
                     + "<div style=\"background-color: #f1f5f9; border-radius: 12px; padding: 16px; margin: 18px 0;\">"
                     + "<table style=\"width: 100%; font-size: 13px; color: #334155; border-collapse: collapse;\">"
@@ -2466,6 +2481,42 @@ public class EmailServiceImpl implements EmailService {
             log.info("Đã gửi email {} thành công tới: {}", isRefund ? "hoàn tiền" : "hủy đơn", toEmail);
         } catch (Exception e) {
             log.error("Không thể gửi email hủy/hoàn tiền tới {}. Lý do: {}", toEmail, e.getMessage());
+        }
+    }
+
+    @Override
+    @Async
+    public void sendContactReplyEmail(String toEmail, String customerName, String originalSubject, String replyContent) {
+        if (toEmail == null || toEmail.isBlank() || !toEmail.contains("@")) {
+            return;
+        }
+        try {
+            MimeMessage message = mailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
+            helper.setFrom(fromEmail, "Smart Travel CSKH");
+            helper.setTo(toEmail);
+            String emailSubject = "[Smart Travel CSKH] Phản hồi yêu cầu: " + (originalSubject != null ? originalSubject : "Hỗ trợ khách hàng");
+            helper.setSubject(emailSubject);
+
+            String safeName = (customerName != null && !customerName.isBlank()) ? customerName : "Quý khách";
+            String safeReply = replyContent != null ? replyContent.replace("\n", "<br/>") : "";
+
+            String htmlContent = "<div style=\"font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 14px; background: #ffffff;\">"
+                    + "<h2 style=\"color: #0284c7; margin-top: 0;\">Smart Travel - Trung tâm Chăm sóc Khách hàng</h2>"
+                    + "<p style=\"color: #334155; font-size: 14px;\">Kính chào <strong>" + safeName + "</strong>,</p>"
+                    + "<p style=\"color: #334155; font-size: 14px;\">Cảm ơn Quý khách đã liên hệ với Smart Travel về chủ đề <strong>" + (originalSubject != null ? originalSubject : "") + "</strong>. Dưới đây là phản hồi chính thức từ đội ngũ hỗ trợ của chúng tôi:</p>"
+                    + "<div style=\"background-color: #f0f9ff; border-left: 4px solid #0284c7; padding: 14px 16px; border-radius: 8px; margin: 16px 0; color: #0f172a; font-size: 14px; line-height: 1.6;\">"
+                    + safeReply
+                    + "</div>"
+                    + "<p style=\"color: #64748b; font-size: 13px;\">Nếu cần hỗ trợ thêm, Quý khách có thể phản hồi trực tiếp email này hoặc gọi Hotline 24/7: <strong>0941 899 554</strong>.</p>"
+                    + "<div style=\"margin-top: 20px; text-align: center;\"><a href=\"" + getFrontendBaseUrl() + "\" style=\"display: inline-block; background: #0284c7; color: #ffffff; padding: 10px 22px; border-radius: 8px; text-decoration: none; font-weight: bold; font-size: 13px;\">Truy cập Smart Travel</a></div>"
+                    + "</div>";
+
+            helper.setText(htmlContent, true);
+            dispatchEmail(message, "Smart Travel CSKH", toEmail, emailSubject, htmlContent, null, null, null, null);
+            log.info("Đã gửi email phản hồi CSKH tới: {}", toEmail);
+        } catch (Exception e) {
+            log.error("Không thể gửi email phản hồi CSKH tới {}. Lý do: {}", toEmail, e.getMessage());
         }
     }
 

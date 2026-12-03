@@ -20,6 +20,7 @@ public class UserResponse {
     private String phone;
     private String avatarUrl;
     private Boolean enabled;
+    private Boolean emailVerified;
     private LocalDateTime createdAt;
     private Set<String> roles;
 }

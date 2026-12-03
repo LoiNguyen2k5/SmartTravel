@@ -1535,11 +1535,39 @@ export const TourDetailPage: React.FC = () => {
               {/* TAB CONTENT: Câu hỏi thường gặp */}
               {activeTab === 'faq' && (
                 <div className="p-6 space-y-4 text-sm text-[#475569]">
-                  {[
-                    { q: 'Tour đã bao gồm visa chưa?', a: 'Đối với tour Trung Quốc Ân Thi - Phượng Hoàng Cổ Trấn, giá tour đã bao gồm phí Visa đoàn nhập cảnh.' },
-                    { q: 'Trẻ em dưới 2 tuổi tính giá thế nào?', a: 'Trẻ em dưới 2 tuổi tính 30% giá tour người lớn và không có giường riêng.' },
-                    { q: 'Có hỗ trợ tách đoàn tự do không?', a: 'Theo quy định du lịch theo đoàn của chính phủ Trung Quốc, khách hàng không được tự ý tách đoàn.' },
-                  ].map((faq, i) => (
+                  {(() => {
+                    const visaFaqAnswer = tour.requiresVisa
+                      ? `Giá tour gốc chưa bao gồm phí dịch vụ Visa (${(tour.visaFee || 0).toLocaleString('vi-VN')} đ/khách)${
+                          tour.consularFee && tour.consularFee > 0
+                            ? ` và lệ phí lãnh sự (${tour.consularFee.toLocaleString('vi-VN')} đ/khách)`
+                            : ''
+                        }. Tại bước thanh toán (Checkout), Quý khách có thể chọn ủy quyền Đại lý hỗ trợ nộp hồ sơ Visa trọn gói hoặc xác nhận tự túc nếu đã có thị thực ${
+                          tour.visaCountry || 'quốc tế'
+                        } còn hạn.`
+                      : tour.category === 'NUOC_NGOAI'
+                      ? 'Hành trình này hiện không yêu cầu gói ủy quyền Visa mặc định trên hệ thống (áp dụng diện miễn thị thực phổ thông cho hộ chiếu Việt Nam còn hạn trên 6 tháng). Quý khách mang quốc tịch khác vui lòng liên hệ CSKH để kiểm tra quy định nhập cảnh.'
+                      : 'Đây là hành trình du lịch nội địa Việt Nam nên không yêu cầu Visa. Quý khách chỉ cần mang theo CCCD/Hộ chiếu bản gốc còn hạn (hoặc giấy khai sinh bản trích lục đối với trẻ em dưới 14 tuổi).';
+
+                    const groupRuleAnswer =
+                      tour.category === 'NUOC_NGOAI'
+                        ? 'Đối với chương trình du lịch quốc tế theo đoàn, Quý khách vui lòng đi và về đúng lịch trình cùng đoàn để đảm bảo quy định xuất nhập cảnh và bảo hiểm du lịch. Trường hợp cần lưu trú thêm hoặc tách ngày tự do, vui lòng báo trước khi xuất vé.'
+                        : 'Quý khách có thể linh hoạt tham quan tự do trong các khung giờ trống theo lịch trình đã công bố; vui lòng thông báo trước cho Hướng dẫn viên để đảm bảo an toàn và không bỏ lỡ giờ xe/bay của đoàn.';
+
+                    return [
+                      { q: 'Tour đã bao gồm Visa chưa?', a: visaFaqAnswer },
+                      {
+                        q: 'Trẻ em tính giá vé và tiêu chuẩn dịch vụ như thế nào?',
+                        a: `Giá vé trẻ em của tour này hiện áp dụng ${(
+                          tour.childPrice || Math.round(tour.price * 0.7)
+                        ).toLocaleString('vi-VN')} đ/trẻ (ngủ chung giường cùng bố/mẹ). Trẻ em dưới 2 tuổi vui lòng liên hệ Hotline 0941 899 554 để tính phụ thu vé máy bay/bảo hiểm theo hãng vận chuyển.`,
+                      },
+                      { q: 'Có hỗ trợ tách đoàn tự do không?', a: groupRuleAnswer },
+                      {
+                        q: 'Tôi có thể đặt cọc 30% trước rồi thanh toán phần còn lại sau không?',
+                        a: 'Có. Hệ thống hỗ trợ đặt cọc giữ chỗ 30% trực tuyến và tất toán 70% còn lại trước ngày khởi hành tối thiểu 03 - 07 ngày (hoặc theo hạn chốt hồ sơ Visa đối với tour quốc tế).',
+                      },
+                    ];
+                  })().map((faq, i) => (
                     <div key={i} className="bg-[#FAF8F5] p-4 rounded-xl border border-[#E6E1DA] space-y-1.5">
                       <div className="font-bold text-[#0F172A] flex items-center gap-2">
                         <HelpCircle className="h-4 w-4 text-[#0D9488]" /> {faq.q}

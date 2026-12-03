@@ -13,6 +13,7 @@ import {
   X
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { PortalNotificationBell } from '../components/common/PortalNotificationBell';
 
 export const VendorLayout: React.FC = () => {
   const { user, logout } = useAuth();
@@ -158,26 +159,36 @@ export const VendorLayout: React.FC = () => {
         </div>
       </aside>
 
-      {/* Right Column: Mobile Top Bar + Main Content Area */}
+      {/* Right Column: Top Bar (Desktop + Mobile) + Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <header className="lg:hidden flex items-center justify-between gap-3 px-4 py-3 bg-[#0B3B49] text-white border-b border-[#082E3A] shadow-md shrink-0 z-30">
+        <header className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3 bg-[#0B3B49] lg:bg-white text-white lg:text-[#0F172A] border-b border-[#082E3A] lg:border-[#E6E1DA] shadow-sm shrink-0 z-30">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
-              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition"
+              className="lg:hidden p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition"
               aria-label="Mở menu đại lý"
             >
               <Menu className="h-5 w-5" />
             </button>
             <div className="flex items-center gap-2 min-w-0">
-              <div className="h-7 w-7 rounded-lg bg-[#0D9488] flex items-center justify-center font-black text-white text-xs shrink-0">
+              <div className="lg:hidden h-7 w-7 rounded-lg bg-[#0D9488] flex items-center justify-center font-black text-white text-xs shrink-0">
                 V
               </div>
               <div className="truncate">
-                <span className="font-extrabold text-sm text-white block leading-tight">Vendor Portal</span>
-                <span className="text-[10px] font-semibold text-[#5EEAD4] block truncate">{currentNavLabel}</span>
+                <span className="font-extrabold text-sm block leading-tight lg:hidden">Vendor Portal</span>
+                <span className="text-[10px] lg:text-xs font-bold text-[#5EEAD4] lg:text-[#0B3B49] block truncate">
+                  {currentNavLabel}
+                </span>
               </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="lg:hidden">
+              <PortalNotificationBell role="VENDOR" variant="dark" />
+            </div>
+            <div className="hidden lg:block">
+              <PortalNotificationBell role="VENDOR" variant="light" />
             </div>
           </div>
         </header>

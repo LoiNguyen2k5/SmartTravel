@@ -36,10 +36,10 @@ public class Tour extends BaseEntity {
     @Column(name = "departure_location", nullable = false, length = 150)
     private String departureLocation;
 
-    @Column(name = "thumbnail_url")
+    @Column(name = "thumbnail_url", columnDefinition = "LONGTEXT")
     private String thumbnailUrl;
 
-    @Column(name = "gallery_urls", columnDefinition = "TEXT")
+    @Column(name = "gallery_urls", columnDefinition = "LONGTEXT")
     private String galleryUrls;
 
     @Column(name = "tour_code", length = 50)
@@ -77,6 +77,9 @@ public class Tour extends BaseEntity {
     @Column(name = "status", nullable = false, length = 20)
     @Builder.Default
     private TourStatus status = TourStatus.ACTIVE;
+
+    @Column(name = "rejection_reason", columnDefinition = "TEXT")
+    private String rejectionReason;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "vendor_id", nullable = false)

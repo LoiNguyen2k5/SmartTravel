@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Compass, Save, ArrowLeft, Image, Plus, Trash2, Sparkles } from 'lucide-react';
+import { Compass, Save, ArrowLeft, Image, Plus, Trash2, Sparkles, Upload, Loader2, AlertTriangle } from 'lucide-react';
 import { tourService } from '../../services/tourService';
 import { visaService } from '../../services/visaService';
+import { mediaService, isLikelyWebPageUrl } from '../../services/mediaService';
 import { VisaRequirementConfig } from '../../components/visa/VisaRequirementConfig';
 import { VisaRequirementRequest } from '../../types/visa';
 import { AiTourGeneratorModal } from '../../components/vendor/AiTourGeneratorModal';
 import { TourAiGenerateResult } from '../../services/aiService';
+import { TourStatus } from '../../types/tour';
 
 export const EditTourPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -29,8 +31,16 @@ export const EditTourPage: React.FC = () => {
   const [thumbnailUrl, setThumbnailUrl] = useState('');
   const [category, setCategory] = useState<'DOMESTIC' | 'NUOC_NGOAI'>('DOMESTIC');
   const [description, setDescription] = useState('');
+  const [includedServices, setIncludedServices] = useState('');
+  const [excludedServices, setExcludedServices] = useState('');
+  const [cancellationPolicy, setCancellationPolicy] = useState('');
+  const [itineraryDetails, setItineraryDetails] = useState('');
+  const [tourStatus, setTourStatus] = useState<TourStatus | undefined>(undefined);
+  const [rejectionReason, setRejectionReason] = useState<string>('');
   const [galleryImages, setGalleryImages] = useState<string[]>([]);
   const [newImageUrl, setNewImageUrl] = useState('');
+  const [uploadingThumb, setUploadingThumb] = useState(false);
+  const [uploadingGallery, setUploadingGallery] = useState(false);
   const [initialRequirements, setInitialRequirements] = useState<VisaRequirementRequest[]>([]);
   const [visaTemplateId, setVisaTemplateId] = useState<number | null>(null);
   const [destinationCountry, setDestinationCountry] = useState<string>('');
@@ -57,6 +67,12 @@ export const EditTourPage: React.FC = () => {
         setThumbnailUrl(t.thumbnailUrl || '');
         setCategory((t.category as any) || 'DOMESTIC');
         setDescription(t.description || '');
+        setIncludedServices(t.includedServices || '');
+        setExcludedServices(t.excludedServices || '');
+        setCancellationPolicy(t.cancellationPolicy || '');
+        setItineraryDetails(t.itineraryDetails || '');
+        setTourStatus(t.status);
+        setRejectionReason(t.rejectionReason || '');
         setGalleryImages(t.gallery || (t.thumbnailUrl ? [t.thumbnailUrl] : []));
         setVisaTemplateId(t.visaTemplateId ?? null);
         setDestinationCountry(t.destinationCountry || '');
@@ -77,11 +93,52 @@ export const EditTourPage: React.FC = () => {
     }
   };
 
-  const handleAddGalleryImage = () => {
-    if (newImageUrl.trim()) {
-      setGalleryImages([...galleryImages, newImageUrl.trim()]);
-      setNewImageUrl('');
+  const handleUploadThumbnail = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setError('');
+    setUploadingThumb(true);
+    try {
+      const url = await mediaService.uploadImage(file, 'tours');
+      setThumbnailUrl(url);
+    } catch (err: any) {
+      setError(err?.response?.data?.message || err?.message || 'Không thể tải ảnh đại diện lên.');
+    } finally {
+      setUploadingThumb(false);
     }
+  };
+
+  const handleUploadGalleryFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+    setError('');
+    setUploadingGallery(true);
+    try {
+      const uploaded: string[] = [];
+      for (const file of files) {
+        const url = await mediaService.uploadImage(file, 'tours/gallery');
+        uploaded.push(url);
+      }
+      setGalleryImages((prev) => [...prev, ...uploaded]);
+    } catch (err: any) {
+      setError(err?.response?.data?.message || err?.message || 'Không thể tải ảnh thư viện lên.');
+    } finally {
+      setUploadingGallery(false);
+    }
+  };
+
+  const handleAddGalleryImage = () => {
+    const trimmed = newImageUrl.trim();
+    if (!trimmed) return;
+    if (isLikelyWebPageUrl(trimmed)) {
+      setError('Đường dẫn vừa dán là trang web (.htm/.html), không phải ảnh trực tiếp.');
+      return;
+    }
+    setError('');
+    setGalleryImages([...galleryImages, trimmed]);
+    setNewImageUrl('');
   };
 
   const handleRemoveGalleryImage = (index: number) => {
@@ -95,6 +152,10 @@ export const EditTourPage: React.FC = () => {
 
     if (!title.trim() || price <= 0 || !thumbnailUrl.trim()) {
       setError('Vui lòng nhập đầy đủ Tên tour, Giá và Ảnh đại diện!');
+      return;
+    }
+    if (isLikelyWebPageUrl(thumbnailUrl)) {
+      setError('Ảnh đại diện đang là đường dẫn trang web (.htm/.html). Vui lòng tải ảnh từ máy hoặc dán link ảnh hợp lệ.');
       return;
     }
 
@@ -112,11 +173,19 @@ export const EditTourPage: React.FC = () => {
         gallery: galleryImages,
         category: category as any,
         description: description.trim(),
+        includedServices: includedServices.trim() || undefined,
+        excludedServices: excludedServices.trim() || undefined,
+        cancellationPolicy: cancellationPolicy.trim() || undefined,
+        itineraryDetails: itineraryDetails.trim() || undefined,
         visaTemplateId: category === 'NUOC_NGOAI' ? visaTemplateId : null,
         clearVisaTemplate: category !== 'NUOC_NGOAI' || visaTemplateId == null,
       });
 
-      setSuccessMsg('Đã cập nhật thông tin tour thành công!');
+      setSuccessMsg(
+        tourStatus === TourStatus.REJECTED
+          ? 'Đã cập nhật tour và tự động gửi lại cho Admin phê duyệt!'
+          : 'Đã cập nhật thông tin tour thành công!'
+      );
       setTimeout(() => navigate('/vendor/tours'), 1500);
     } catch (err: any) {
       setError(err?.response?.data?.message || err?.message || 'Không thể lưu thay đổi.');
@@ -195,6 +264,21 @@ export const EditTourPage: React.FC = () => {
         onApply={handleApplyAiContent}
         defaultDestination={departureLocation || title}
       />
+
+      {tourStatus === TourStatus.REJECTED && (
+        <div className="rounded-2xl bg-rose-50 border border-rose-200 p-4 text-xs text-rose-800 space-y-1">
+          <div className="font-extrabold flex items-center gap-1.5 text-rose-700">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            Tour này đang ở trạng thái Bị Admin Từ Chối
+          </div>
+          <p>
+            <strong>Lý do từ chối:</strong> {rejectionReason || 'Nội dung hoặc hình ảnh chưa đáp ứng yêu cầu kiểm duyệt.'}
+          </p>
+          <p className="text-[11px] text-rose-700">
+            Sau khi bạn chỉnh sửa và bấm Lưu, tour sẽ tự động chuyển sang trạng thái <strong>Chờ Admin Duyệt Lại</strong>.
+          </p>
+        </div>
+      )}
 
       {error && (
         <div className="rounded-2xl bg-rose-50 p-4 text-xs font-bold text-rose-700 border border-rose-200">
@@ -319,8 +403,21 @@ export const EditTourPage: React.FC = () => {
           </h3>
 
           <div className="space-y-4">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">URL Ảnh Đại Diện (Thumbnail) *</label>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-xs font-bold text-slate-700">Ảnh Đại Diện (Thumbnail) *</label>
+                <label className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100 transition cursor-pointer">
+                  {uploadingThumb ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+                  <span>{uploadingThumb ? 'Đang tải...' : 'Tải ảnh từ máy'}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    onChange={handleUploadThumbnail}
+                    disabled={uploadingThumb}
+                    className="hidden"
+                  />
+                </label>
+              </div>
               <input
                 type="text"
                 required
@@ -332,7 +429,21 @@ export const EditTourPage: React.FC = () => {
 
             {/* Gallery Image Links List */}
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-2">Thư Viện Ảnh Tour (Gallery Album)</label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <label className="block text-xs font-bold text-slate-700">Thư Viện Ảnh Tour (Gallery Album)</label>
+                <label className="inline-flex items-center gap-1.5 rounded-xl bg-sky-50 border border-sky-200 px-3 py-1.5 text-xs font-bold text-sky-700 hover:bg-sky-100 transition cursor-pointer">
+                  {uploadingGallery ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+                  <span>{uploadingGallery ? 'Đang tải...' : 'Tải ảnh từ máy'}</span>
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    onChange={handleUploadGalleryFiles}
+                    disabled={uploadingGallery}
+                    className="hidden"
+                  />
+                </label>
+              </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
                 {galleryImages.map((imgUrl, idx) => (
                   <div key={idx} className="relative group rounded-xl overflow-hidden border border-slate-200 h-24 bg-slate-100">
@@ -375,6 +486,48 @@ export const EditTourPage: React.FC = () => {
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 px-4 py-3 text-xs leading-relaxed focus:border-emerald-500 focus:outline-none resize-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">Lịch Trình Từng Ngày</label>
+              <textarea
+                rows={5}
+                value={itineraryDetails}
+                onChange={(e) => setItineraryDetails(e.target.value)}
+                placeholder="Ngày 1: ...\nNgày 2: ..."
+                className="w-full rounded-xl border border-slate-300 px-4 py-3 text-xs leading-relaxed focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-emerald-700 mb-1.5">Dịch Vụ Bao Gồm</label>
+                <textarea
+                  rows={3}
+                  value={includedServices}
+                  onChange={(e) => setIncludedServices(e.target.value)}
+                  className="w-full rounded-xl border border-emerald-200 bg-emerald-50/30 px-3.5 py-2.5 text-xs leading-relaxed focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-rose-700 mb-1.5">Dịch Vụ Không Bao Gồm</label>
+                <textarea
+                  rows={3}
+                  value={excludedServices}
+                  onChange={(e) => setExcludedServices(e.target.value)}
+                  className="w-full rounded-xl border border-rose-200 bg-rose-50/30 px-3.5 py-2.5 text-xs leading-relaxed focus:border-rose-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">Chính Sách Hủy &amp; Hoàn Tiền</label>
+              <textarea
+                rows={3}
+                value={cancellationPolicy}
+                onChange={(e) => setCancellationPolicy(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-xs leading-relaxed focus:border-emerald-500 focus:outline-none"
               />
             </div>
           </div>

@@ -41,18 +41,41 @@ public class DataInitializer implements CommandLineRunner {
     public void run(String... args) throws Exception {
         log.info("Khởi tạo dữ liệu mẫu (Seed Data) cho hệ thống SmartTravel...");
 
-        // Đảm bảo cột users.avatar_url hỗ trợ lưu ảnh đại diện tải trực tiếp từ máy (Data URL / LONGTEXT)
+        // Đảm bảo các cột ảnh hỗ trợ lưu ảnh tải trực tiếp từ máy (Data URL / LONGTEXT) trên MySQL có sẵn
+        upgradeColumnToLongText("users", "avatar_url");
+        upgradeColumnToLongText("tours", "thumbnail_url");
+        upgradeColumnToLongText("tours", "gallery_urls");
+        upgradeColumnToLongText("destinations", "image_url");
+
+        // Khắc phục link ảnh chết 404 của địa danh Mỹ Tho - Cần Thơ (Destination #10) trong CSDL hiện có
         try {
-            String colType = jdbcTemplate.queryForObject(
-                    "SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'avatar_url'",
-                    String.class
+            int fixedDest = jdbcTemplate.update(
+                    "UPDATE destinations SET image_url = ? WHERE image_url LIKE '%photo-1626014903708-ec4f67c2e3dd%'",
+                    "/images/tours/tour-5-mien-tay-6-tinh/mien-tay-song-nuoc-01.jpg"
             );
-            if (colType != null && !"longtext".equalsIgnoreCase(colType)) {
-                jdbcTemplate.execute("ALTER TABLE users MODIFY COLUMN avatar_url LONGTEXT");
-                log.info("Đã nâng cấp kiểu cột users.avatar_url từ {} sang LONGTEXT.", colType);
+            if (fixedDest > 0) {
+                log.info("Đã tự động khôi phục ảnh hợp lệ cho {} địa danh Mỹ Tho - Cần Thơ bị lỗi 404.", fixedDest);
             }
         } catch (Exception e) {
-            log.debug("Bỏ qua kiểm tra nâng cấp kiểu cột users.avatar_url: {}", e.getMessage());
+            log.debug("Bỏ qua sửa ảnh địa danh: {}", e.getMessage());
+        }
+
+        // Backfill cột users.email_verified để tách bạch hoàn toàn trạng thái Chờ OTP vs Bị Admin khóa (Blacklist)
+        try {
+            // Tài khoản đang enabled=false nhưng có OTP REGISTER chưa sử dụng -> thực chất là Chờ xác thực OTP
+            int fixedUnverified = jdbcTemplate.update(
+                    "UPDATE users u SET u.email_verified = 0, u.enabled = 1 " +
+                    "WHERE u.email_verified IS NULL AND u.enabled = 0 " +
+                    "AND EXISTS (SELECT 1 FROM verification_otps o WHERE o.email = u.email AND o.type = 'REGISTER' AND o.is_used = 0)"
+            );
+            int filledVerified = jdbcTemplate.update(
+                    "UPDATE users SET email_verified = 1 WHERE email_verified IS NULL"
+            );
+            if (fixedUnverified > 0 || filledVerified > 0) {
+                log.info("Đã đồng bộ email_verified: {} tài khoản chờ OTP, {} tài khoản đã xác thực.", fixedUnverified, filledVerified);
+            }
+        } catch (Exception e) {
+            log.debug("Bỏ qua backfill email_verified: {}", e.getMessage());
         }
 
         // 1. Tạo các Roles mặc định nếu chưa tồn tại
@@ -371,6 +394,23 @@ public class DataInitializer implements CommandLineRunner {
             if (!toSave.isEmpty()) {
                 visaRequirementRepository.saveAll(toSave);
             }
+        }
+    }
+
+    private void upgradeColumnToLongText(String tableName, String columnName) {
+        try {
+            String colType = jdbcTemplate.queryForObject(
+                    "SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?",
+                    String.class,
+                    tableName,
+                    columnName
+            );
+            if (colType != null && !"longtext".equalsIgnoreCase(colType)) {
+                jdbcTemplate.execute("ALTER TABLE " + tableName + " MODIFY COLUMN " + columnName + " LONGTEXT");
+                log.info("Đã nâng cấp kiểu cột {}.{} từ {} sang LONGTEXT.", tableName, columnName, colType);
+            }
+        } catch (Exception e) {
+            log.debug("Bỏ qua kiểm tra nâng cấp kiểu cột {}.{}: {}", tableName, columnName, e.getMessage());
         }
     }
 

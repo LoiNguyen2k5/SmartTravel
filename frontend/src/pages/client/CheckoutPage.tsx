@@ -467,8 +467,31 @@ export const CheckoutPage: React.FC = () => {
     setIsSubmitting(true);
     try {
       const serverBooking = await ensurePendingBookingOnServer();
-      setPaymentBooking(serverBooking);
       deductSeatsIfPending();
+
+      // Mục 5: Nếu chọn cổng VNPay / Thẻ quốc tế và Backend đã cấu hình VNPay Sandbox thật (không phải DEMO1234)
+      // thì chuyển hướng sang Hosted Checkout của VNPay đúng chuẩn PCI-DSS; ngược lại mở chế độ mô phỏng Sandbox đồ án
+      if (paymentMethod === 'VNPAY' && serverBooking.id) {
+        try {
+          const [{ paymentService }, { PaymentMethod }] = await Promise.all([
+            import('../../services/paymentService'),
+            import('../../types/payment'),
+          ]);
+          const vnRes = await paymentService.createVNPayPayment({
+            bookingId: serverBooking.id,
+            paymentMethod: PaymentMethod.VNPAY,
+          });
+          const payUrl = vnRes?.data?.paymentUrl;
+          if (payUrl && !payUrl.includes('vnp_TmnCode=DEMO1234')) {
+            window.location.href = payUrl;
+            return;
+          }
+        } catch (vnpErr) {
+          console.warn('VNPay Hosted Checkout chưa kích hoạt mã TMN thật, sử dụng chế độ Sandbox mô phỏng:', vnpErr);
+        }
+      }
+
+      setPaymentBooking(serverBooking);
     } catch (err: any) {
       console.error('Lỗi khởi tạo đơn thanh toán:', err);
       alert(err?.response?.data?.message || err?.message || 'Không thể khởi tạo đơn thanh toán. Vui lòng kiểm tra lại thông tin và thử lại.');
@@ -1079,13 +1102,13 @@ export const CheckoutPage: React.FC = () => {
 
                         id: 'VNPAY', 
 
-                        name: 'Thẻ Quốc Tế Visa / MasterCard / JCB', 
+                        name: 'Cổng Thanh Toán VNPay / Thẻ Quốc Tế (Sandbox)', 
 
                         icon: CreditCard, 
 
                         color: 'bg-red-600', 
 
-                        sub: 'Nhập thông tin thẻ quốc tế Visa / MasterCard / JCB & xác thực bảo mật 3D-Secure OTP' 
+                        sub: 'Hỗ trợ Visa / MasterCard / JCB — Chuyển hướng Hosted Checkout VNPay hoặc mô phỏng 3D-Secure OTP (Sandbox)' 
 
                       },
 
@@ -1361,7 +1384,12 @@ export const CheckoutPage: React.FC = () => {
 
                 <div className="flex items-center gap-2 text-[10px] text-[#526071] justify-center">
 
-                  <ShieldCheck className="h-4 w-4 text-emerald-700" /> Cổng thanh toán VietQR chuẩn Napas 24/7
+                  <ShieldCheck className="h-4 w-4 text-emerald-700" />{' '}
+                  {paymentMethod === 'VNPAY'
+                    ? 'Cổng thanh toán VNPay / Thẻ quốc tế (Chế độ Sandbox)'
+                    : paymentMethod === 'MOMO'
+                      ? 'Cổng thanh toán Ví điện tử MoMo (QR 24/7)'
+                      : 'Cổng thanh toán VietQR chuẩn Napas 24/7'}
 
                 </div>
 

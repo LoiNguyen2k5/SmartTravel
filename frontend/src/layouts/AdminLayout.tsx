@@ -13,16 +13,20 @@ import {
   MapPin,
   Menu,
   X,
-  UserCircle
+  UserCircle,
+  HeadphonesIcon
 } from 'lucide-react';
 import useAuth from '../hooks/useAuth';
 import { vendorApplicationService } from '../services/vendorApplicationService';
+import { contactService } from '../services/contactService';
+import { PortalNotificationBell } from '../components/common/PortalNotificationBell';
 
 export const AdminLayout: React.FC = () => {
   const { logout, user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [pendingVendorCount, setPendingVendorCount] = React.useState<number>(0);
+  const [pendingContactCount, setPendingContactCount] = React.useState<number>(0);
   const [sidebarOpen, setSidebarOpen] = React.useState<boolean>(false);
 
   React.useEffect(() => {
@@ -40,9 +44,15 @@ export const AdminLayout: React.FC = () => {
   React.useEffect(() => {
     const loadPending = async () => {
       try {
-        const res = await vendorApplicationService.getAllApplications('PENDING_REVIEW');
-        if (res.data) {
-          setPendingVendorCount(res.data.length);
+        const [vendorRes, contactRes] = await Promise.allSettled([
+          vendorApplicationService.getAllApplications('PENDING_REVIEW'),
+          contactService.getAdminMessages(),
+        ]);
+        if (vendorRes.status === 'fulfilled' && vendorRes.value?.data) {
+          setPendingVendorCount(vendorRes.value.data.length);
+        }
+        if (contactRes.status === 'fulfilled' && Array.isArray(contactRes.value?.data)) {
+          setPendingContactCount(contactRes.value.data.filter((c) => c.status === 'NEW').length);
         }
       } catch {
         // Ignore
@@ -50,7 +60,11 @@ export const AdminLayout: React.FC = () => {
     };
     loadPending();
     window.addEventListener('smarttravel_vendor_apps_updated', loadPending);
-    return () => window.removeEventListener('smarttravel_vendor_apps_updated', loadPending);
+    window.addEventListener('smarttravel_admin_alerts_updated', loadPending);
+    return () => {
+      window.removeEventListener('smarttravel_vendor_apps_updated', loadPending);
+      window.removeEventListener('smarttravel_admin_alerts_updated', loadPending);
+    };
   }, []);
 
   const navItems = [
@@ -58,6 +72,7 @@ export const AdminLayout: React.FC = () => {
     { label: 'Kiểm duyệt Tour', path: '/admin/tours', icon: Compass },
     { label: 'Quản trị Địa danh', path: '/admin/destinations', icon: MapPin },
     { label: 'Duyệt Đối tác (Vendor)', path: '/admin/vendor-approvals', icon: Building2, badge: pendingVendorCount },
+    { label: 'Hỗ trợ CSKH', path: '/admin/contacts', icon: HeadphonesIcon, badge: pendingContactCount },
     { label: 'Giao dịch & Đối soát', path: '/admin/settlements', icon: CreditCard },
     { label: 'Quản lý Khuyến mãi', path: '/admin/vouchers', icon: Ticket },
     { label: 'Tài khoản & Phân quyền', path: '/admin/users', icon: Users },
@@ -172,36 +187,44 @@ export const AdminLayout: React.FC = () => {
         </div>
       </aside>
 
-      {/* Right Column: Mobile Top Bar + Main Content Area */}
+      {/* Right Column: Top Bar (Desktop + Mobile) + Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <header className="lg:hidden flex items-center justify-between gap-3 px-4 py-3 bg-[#0B3B49] text-white border-b border-[#082E3A] shadow-md shrink-0 z-30">
+        <header className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3 bg-[#0B3B49] lg:bg-white text-white lg:text-[#0F172A] border-b border-[#082E3A] lg:border-[#E6E1DA] shadow-sm shrink-0 z-30">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
-              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition"
+              className="lg:hidden p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition"
               aria-label="Mở menu quản trị"
             >
               <Menu className="h-5 w-5" />
             </button>
             <div className="flex items-center gap-2 min-w-0">
-              <ShieldCheck className="h-5 w-5 text-[#5EEAD4] shrink-0" />
+              <ShieldCheck className="h-5 w-5 text-[#5EEAD4] lg:text-[#0D9488] shrink-0 lg:hidden" />
               <div className="truncate">
-                <span className="font-extrabold text-sm text-white block leading-tight">SmartTravel Admin</span>
-                <span className="text-[10px] font-semibold text-[#5EEAD4] block truncate">
+                <span className="font-extrabold text-sm block leading-tight lg:hidden">SmartTravel Admin</span>
+                <span className="text-[10px] lg:text-xs font-bold text-[#5EEAD4] lg:text-[#0B3B49] block truncate">
                   {navItems.find((i) => i.path === location.pathname)?.label || 'Admin Portal'}
                 </span>
               </div>
             </div>
           </div>
-          {pendingVendorCount > 0 && (
-            <Link
-              to="/admin/vendor-approvals"
-              className="px-2.5 py-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black shrink-0"
-            >
-              {pendingVendorCount} duyệt
-            </Link>
-          )}
+          <div className="flex items-center gap-2.5 shrink-0">
+            {pendingVendorCount > 0 && (
+              <Link
+                to="/admin/vendor-approvals"
+                className="px-2.5 py-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black shrink-0"
+              >
+                {pendingVendorCount} đối tác chờ duyệt
+              </Link>
+            )}
+            <div className="lg:hidden">
+              <PortalNotificationBell role="ADMIN" variant="dark" />
+            </div>
+            <div className="hidden lg:block">
+              <PortalNotificationBell role="ADMIN" variant="light" />
+            </div>
+          </div>
         </header>
 
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 relative z-10 bg-[#FAF8F5] min-w-0">

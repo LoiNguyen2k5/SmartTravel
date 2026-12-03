@@ -235,7 +235,7 @@ VALUES (
     'Tiền Giang',
     'Việt Nam',
     'Dạo Chợ nổi Cái Răng, đi xuồng máy cù lao Thới Sơn',
-    'https://images.unsplash.com/photo-1626014903708-ec4f67c2e3dd?auto=format&fit=crop&w=800&q=80',
+    '/images/tours/tour-5-mien-tay-6-tinh/mien-tay-song-nuoc-01.jpg',
     10.3542,
     106.3653
   ),

@@ -17,7 +17,7 @@ public class VNPayConfig {
     @Value("${app.vnpay.vnp_Url:https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}")
     private String vnp_Url;
 
-    @Value("${app.vnpay.vnp_ReturnUrl:http://localhost:5173/payment-result}")
+    @Value("${app.vnpay.vnp_ReturnUrl:https://smart-travel-tan.vercel.app/payment-result}")
     private String vnp_ReturnUrl;
 
     @Value("${app.vnpay.vnp_TmnCode:DEMO1234}")

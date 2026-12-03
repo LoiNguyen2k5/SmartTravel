@@ -79,12 +79,35 @@ public class ReviewServiceImpl implements ReviewService {
     }
 
     private ReviewResponse mapToReviewResponse(Review review) {
+        Long userId = null;
+        String userName = "Khách hàng SmartTravel";
+        String userAvatar = null;
+        try {
+            User author = review.getUser();
+            if (author != null) {
+                userId = author.getId();
+                if (author.getFullName() != null && !author.getFullName().isBlank()) {
+                    userName = author.getFullName();
+                }
+                userAvatar = author.getAvatarUrl();
+            }
+        } catch (jakarta.persistence.EntityNotFoundException ignored) {
+            // Tài khoản người dùng đã bị xóa khỏi CSDL nhưng vẫn giữ nguyên đánh giá xác thực của tour
+        }
+
+        Long tourId = null;
+        try {
+            if (review.getTour() != null) {
+                tourId = review.getTour().getId();
+            }
+        } catch (jakarta.persistence.EntityNotFoundException ignored) {}
+
         return ReviewResponse.builder()
                 .id(review.getId())
-                .tourId(review.getTour().getId())
-                .userId(review.getUser().getId())
-                .userName(review.getUser().getFullName())
-                .userAvatar(review.getUser().getAvatarUrl())
+                .tourId(tourId)
+                .userId(userId)
+                .userName(userName)
+                .userAvatar(userAvatar)
                 .rating(review.getRating())
                 .comment(review.getComment())
                 .imageUrl(review.getImageUrl())

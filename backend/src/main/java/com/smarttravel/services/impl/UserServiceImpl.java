@@ -89,6 +89,7 @@ public class UserServiceImpl implements UserService {
                 .phone(u.getPhone())
                 .avatarUrl(u.getAvatarUrl())
                 .enabled(u.getEnabled())
+                .emailVerified(!Boolean.FALSE.equals(u.getEmailVerified()))
                 .createdAt(u.getCreatedAt())
                 .roles(roleNames)
                 .build();

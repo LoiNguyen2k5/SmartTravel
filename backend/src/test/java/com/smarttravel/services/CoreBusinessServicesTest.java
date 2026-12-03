@@ -392,11 +392,108 @@ class CoreBusinessServicesTest {
         UserResponse lockedCust = adminService.toggleUserStatus(1L, false);
         assertFalse(lockedCust.getEnabled());
 
-        // Tour moderation
+        // Tour moderation (lưu lý do từ chối và xóa khi duyệt lại)
         when(tourRepository.findById(100L)).thenReturn(Optional.of(tour));
         when(tourRepository.save(any(Tour.class))).thenAnswer(inv -> inv.getArgument(0));
-        TourResponse moderated = adminService.moderateTour(
-                100L, TourModerationRequest.builder().status(TourStatus.INACTIVE).build());
-        assertEquals(TourStatus.INACTIVE, moderated.getStatus());
+        TourResponse rejectedTour = adminService.moderateTour(
+                100L, TourModerationRequest.builder().status(TourStatus.REJECTED).reason("Ảnh bìa mờ, thiếu lịch trình ngày 2").build());
+        assertEquals(TourStatus.REJECTED, rejectedTour.getStatus());
+        assertEquals("Ảnh bìa mờ, thiếu lịch trình ngày 2", rejectedTour.getRejectionReason());
+
+        TourResponse approvedTour = adminService.moderateTour(
+                100L, TourModerationRequest.builder().status(TourStatus.ACTIVE).build());
+        assertEquals(TourStatus.ACTIVE, approvedTour.getStatus());
+        assertNull(approvedTour.getRejectionReason());
+
+        // Chặn Admin mở khóa tài khoản chưa xác thực OTP (tách bạch OTP vs Blacklist)
+        User unverifiedUser = User.builder().email("unverified@test.com").fullName("Chờ OTP")
+                .enabled(true).emailVerified(false).roles(new HashSet<>(Set.of(userRole))).build();
+        unverifiedUser.setId(8L);
+        when(userRepository.findById(8L)).thenReturn(Optional.of(unverifiedUser));
+        assertThrows(BadRequestException.class, () -> adminService.toggleUserStatus(8L, true));
+    }
+
+    @Test
+    void review_orphanDeletedUserHandledSafelyWithoutHttp500() {
+        ReviewRepository reviewRepo = mock(ReviewRepository.class);
+        ReviewServiceImpl reviewService = new ReviewServiceImpl(reviewRepo, tourRepository, userRepository, bookingRepository);
+
+        Tour tour = Tour.builder().title("Tour Test").build();
+        tour.setId(1L);
+
+        Review orphanReview = Review.builder()
+                .user(null)
+                .tour(tour)
+                .rating(5)
+                .comment("Rất tuyệt vời")
+                .build();
+        orphanReview.setId(99L);
+
+        Review proxyBrokenReview = mock(Review.class);
+        when(proxyBrokenReview.getId()).thenReturn(100L);
+        when(proxyBrokenReview.getTour()).thenReturn(tour);
+        when(proxyBrokenReview.getUser()).thenThrow(new jakarta.persistence.EntityNotFoundException("Unable to find User with id 5"));
+        when(proxyBrokenReview.getRating()).thenReturn(4);
+        when(proxyBrokenReview.getComment()).thenReturn("Tốt");
+
+        when(reviewRepo.findByTourId(1L)).thenReturn(List.of(orphanReview, proxyBrokenReview));
+
+        List<ReviewResponse> result = reviewService.getReviewsByTourId(1L);
+        assertEquals(2, result.size());
+        assertEquals("Khách hàng SmartTravel", result.get(0).getUserName());
+        assertNull(result.get(0).getUserId());
+        assertEquals("Khách hàng SmartTravel", result.get(1).getUserName());
+    }
+
+    @Test
+    void schedule_rejectsPastDatesAndInsufficientLeadDays() {
+        TourScheduleRepository scheduleRepo = mock(TourScheduleRepository.class);
+        TourScheduleLifecycleService lifecycleSvc = mock(TourScheduleLifecycleService.class);
+        com.smarttravel.controllers.TourScheduleController controller =
+                new com.smarttravel.controllers.TourScheduleController(scheduleRepo, tourRepository, lifecycleSvc);
+
+        Tour domesticTour = Tour.builder().title("Đà Nẵng 3N2Đ").category(TourCategory.DOMESTIC).build();
+        domesticTour.setId(10L);
+        when(tourRepository.findById(10L)).thenReturn(Optional.of(domesticTour));
+
+        // Quá khứ -> chặn
+        assertThrows(BadRequestException.class, () -> controller.createSchedule(10L, Map.of(
+                "startDate", LocalDate.now().minusDays(2).toString(),
+                "endDate", LocalDate.now().plusDays(1).toString()
+        )));
+
+        // Sát ngày (1 ngày < 3 ngày nội địa) -> chặn
+        assertThrows(BadRequestException.class, () -> controller.createSchedule(10L, Map.of(
+                "startDate", LocalDate.now().plusDays(1).toString(),
+                "endDate", LocalDate.now().plusDays(3).toString()
+        )));
+
+        // Ngày kết thúc < ngày bắt đầu -> chặn
+        assertThrows(BadRequestException.class, () -> controller.createSchedule(10L, Map.of(
+                "startDate", LocalDate.now().plusDays(10).toString(),
+                "endDate", LocalDate.now().plusDays(8).toString()
+        )));
+
+        // Hợp lệ (>= 3 ngày nội địa) -> chấp nhận
+        when(scheduleRepo.save(any(TourSchedule.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(lifecycleSvc.toDto(any(TourSchedule.class))).thenReturn(Map.of("status", "OPEN"));
+        var res = controller.createSchedule(10L, Map.of(
+                "startDate", LocalDate.now().plusDays(5).toString(),
+                "endDate", LocalDate.now().plusDays(7).toString(),
+                "maxParticipants", 25
+        ));
+        assertEquals(201, res.getStatusCode().value());
+    }
+
+    @Test
+    void changePassword_requiresAtLeast8Characters() {
+        try (var factory = jakarta.validation.Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            var shortReq = new com.smarttravel.dto.request.ChangePasswordRequest("oldpass123", "123456");
+            assertFalse(validator.validate(shortReq).isEmpty());
+
+            var validReq = new com.smarttravel.dto.request.ChangePasswordRequest("oldpass123", "12345678");
+            assertTrue(validator.validate(validReq).isEmpty());
+        }
     }
 }

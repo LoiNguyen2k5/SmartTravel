@@ -44,8 +44,12 @@ public class AuthServiceImpl implements AuthService {
         User user = userRepository.findByEmail(request.getEmail())
                 .orElseThrow(() -> new ResourceNotFoundException("User", "email", request.getEmail()));
 
-        if (Boolean.FALSE.equals(user.getEnabled())) {
+        if (Boolean.FALSE.equals(user.getEmailVerified())) {
             throw new BadRequestException("Tài khoản chưa được kích hoạt bằng mã OTP! Vui lòng xác thực email trước khi đăng nhập.");
+        }
+
+        if (Boolean.FALSE.equals(user.getEnabled())) {
+            throw new BadRequestException("Tài khoản của bạn đã bị Quản trị viên khóa (Blacklist). Vui lòng liên hệ CSKH để được hỗ trợ.");
         }
 
         Authentication authentication = authenticationManager.authenticate(
@@ -71,13 +75,15 @@ public class AuthServiceImpl implements AuthService {
 
         if (existingUserOpt.isPresent()) {
             User existingUser = existingUserOpt.get();
-            if (Boolean.TRUE.equals(existingUser.getEnabled())) {
+            if (!Boolean.FALSE.equals(existingUser.getEmailVerified())) {
                 throw new BadRequestException("Email đã được sử dụng!");
             }
-            // Nếu tài khoản chưa được kích hoạt, cập nhật lại thông tin và gửi lại OTP
+            // Nếu tài khoản chưa xác thực OTP, cập nhật lại thông tin và gửi lại OTP
             existingUser.setFullName(request.getFullName());
             existingUser.setPhone(request.getPhone());
             existingUser.setPassword(passwordEncoder.encode(request.getPassword()));
+            existingUser.setEnabled(true);
+            existingUser.setEmailVerified(false);
             userRepository.save(existingUser);
 
             otpService.generateAndSendOtp(request.getEmail(), OtpType.REGISTER);
@@ -103,7 +109,8 @@ public class AuthServiceImpl implements AuthService {
                 .password(passwordEncoder.encode(request.getPassword()))
                 .fullName(request.getFullName())
                 .phone(request.getPhone())
-                .enabled(false) // Chưa kích hoạt cho đến khi nhập mã OTP thành công
+                .enabled(true)          // Trạng thái Blacklist độc lập với bước xác thực OTP
+                .emailVerified(false)   // Chờ người dùng nhập mã OTP xác thực email
                 .roles(roles)
                 .build();
 
@@ -123,6 +130,7 @@ public class AuthServiceImpl implements AuthService {
         User user = userRepository.findByEmail(request.getEmail())
                 .orElseThrow(() -> new ResourceNotFoundException("User", "email", request.getEmail()));
 
+        user.setEmailVerified(true);
         user.setEnabled(true);
         User updatedUser = userRepository.save(user);
 
@@ -134,8 +142,8 @@ public class AuthServiceImpl implements AuthService {
         if (request.getType() == OtpType.REGISTER) {
             User user = userRepository.findByEmail(request.getEmail())
                     .orElseThrow(() -> new ResourceNotFoundException("User", "email", request.getEmail()));
-            if (Boolean.TRUE.equals(user.getEnabled())) {
-                throw new BadRequestException("Tài khoản đã được kích hoạt rồi!");
+            if (!Boolean.FALSE.equals(user.getEmailVerified())) {
+                throw new BadRequestException("Tài khoản đã được xác thực email rồi!");
             }
         } else if (request.getType() == OtpType.FORGOT_PASSWORD) {
             userRepository.findByEmail(request.getEmail())
@@ -150,8 +158,11 @@ public class AuthServiceImpl implements AuthService {
         User user = userRepository.findByEmail(request.getEmail())
                 .orElseThrow(() -> new BadRequestException("Email không tồn tại trong hệ thống!"));
 
-        if (Boolean.FALSE.equals(user.getEnabled())) {
+        if (Boolean.FALSE.equals(user.getEmailVerified())) {
             throw new BadRequestException("Tài khoản chưa được kích hoạt. Vui lòng xác thực email đăng ký trước.");
+        }
+        if (Boolean.FALSE.equals(user.getEnabled())) {
+            throw new BadRequestException("Tài khoản đã bị khóa (Blacklist). Vui lòng liên hệ CSKH để được hỗ trợ.");
         }
 
         otpService.generateAndSendOtp(user.getEmail(), OtpType.FORGOT_PASSWORD);
@@ -188,6 +199,8 @@ public class AuthServiceImpl implements AuthService {
                 .phone(user.getPhone())
                 .avatarUrl(user.getAvatarUrl())
                 .enabled(user.getEnabled())
+                .emailVerified(!Boolean.FALSE.equals(user.getEmailVerified()))
+                .createdAt(user.getCreatedAt())
                 .roles(roleNames)
                 .build();
     }

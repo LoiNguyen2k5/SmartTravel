@@ -63,18 +63,57 @@ public class TourScheduleController {
 
         String startStr = body.get("startDate") != null ? body.get("startDate").toString() : null;
         String endStr = body.get("endDate") != null ? body.get("endDate").toString() : null;
-        if (startStr == null || endStr == null) {
+        if (startStr == null || endStr == null || startStr.isBlank() || endStr.isBlank()) {
             throw new BadRequestException("Vui lòng nhập ngày bắt đầu và ngày kết thúc.");
+        }
+
+        LocalDate startDate;
+        LocalDate endDate;
+        try {
+            startDate = LocalDate.parse(startStr.trim());
+            endDate = LocalDate.parse(endStr.trim());
+        } catch (Exception e) {
+            throw new BadRequestException("Định dạng ngày không hợp lệ (cần YYYY-MM-DD).");
+        }
+
+        LocalDate today = LocalDate.now();
+        if (startDate.isBefore(today)) {
+            throw new BadRequestException("Ngày khởi hành không được nằm trong quá khứ.");
+        }
+        if (endDate.isBefore(startDate)) {
+            throw new BadRequestException("Ngày kết thúc phải lớn hơn hoặc bằng ngày khởi hành.");
+        }
+
+        int minLeadDays;
+        if (tour.getVisaTemplate() != null) {
+            int proc = tour.getVisaTemplate().getProcessingDays() != null ? tour.getVisaTemplate().getProcessingDays() : 7;
+            int buf = tour.getVisaTemplate().getBufferDays() != null ? tour.getVisaTemplate().getBufferDays() : 3;
+            minLeadDays = proc + buf;
+        } else if (tour.getCategory() == com.smarttravel.enums.TourCategory.NUOC_NGOAI) {
+            minLeadDays = 7;
+        } else {
+            minLeadDays = 3;
+        }
+
+        long daysUntil = java.time.temporal.ChronoUnit.DAYS.between(today, startDate);
+        if (daysUntil < minLeadDays) {
+            throw new BadRequestException(
+                    "Ngày khởi hành quá sát hiện tại (" + daysUntil + " ngày). Tour này yêu cầu mở lịch trước ít nhất "
+                            + minLeadDays + " ngày (từ " + today.plusDays(minLeadDays) + " trở đi) để đảm bảo chuẩn bị dịch vụ & hồ sơ."
+            );
         }
 
         int maxParticipants = body.get("maxParticipants") != null
                 ? Integer.parseInt(body.get("maxParticipants").toString())
                 : 40;
+        if (maxParticipants < 1) {
+            throw new BadRequestException("Số lượng khách tối đa phải lớn hơn hoặc bằng 1.");
+        }
 
         TourSchedule schedule = TourSchedule.builder()
                 .tour(tour)
-                .startDate(LocalDate.parse(startStr))
-                .endDate(LocalDate.parse(endStr))
+                .startDate(startDate)
+                .endDate(endDate)
                 .maxParticipants(maxParticipants)
                 .bookedCount(0)
                 .status(TourScheduleStatus.OPEN)

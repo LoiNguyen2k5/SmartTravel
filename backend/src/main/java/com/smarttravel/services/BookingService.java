@@ -16,6 +16,7 @@ public interface BookingService {
     BookingResponse refundBooking(Long id, Integer refundPercent, BigDecimal refundAmount, String reason, String actorEmail);
     BookingResponse checkInBooking(Long id, boolean collectRemainingDeposit, String actorEmail);
     BookingResponse updateBookingStatus(Long id, com.smarttravel.enums.BookingStatus status);
+    BookingResponse updateBookingStatus(Long id, com.smarttravel.enums.BookingStatus status, String reason, String actorEmail);
     BigDecimal validateAndCalculateVoucher(String voucherCode, BigDecimal originalTotal);
     String resendETicket(String bookingCode, String targetEmail);
     /** Xóa đơn đặt tour (kèm payment) để reset doanh thu. vendorEmail = null → toàn sàn. Trả về số đơn đã xóa. */

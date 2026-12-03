@@ -10,7 +10,8 @@ import {
   RefreshCw,
   Phone,
   Mail,
-  AlertTriangle
+  AlertTriangle,
+  Clock
 } from 'lucide-react';
 import { adminService } from '../../services/adminService';
 import { User } from '../../types/auth';
@@ -54,16 +55,20 @@ export const UserManagementPage: React.FC = () => {
       setActionLoadingId(user.id);
       const res = await adminService.toggleUserStatus(user.id, nextState);
       if (res.data) {
-        setUsers(prev => prev.map(u => u.id === user.id ? { ...u, enabled: nextState } : u));
+        setUsers(prev => prev.map(u => u.id === user.id ? { ...u, ...res.data } : u));
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error toggling user status:', err);
-      alert('Không thể cập nhật trạng thái tài khoản. Vui lòng thử lại.');
+      alert(err?.response?.data?.message || 'Không thể cập nhật trạng thái tài khoản. Vui lòng thử lại.');
     } finally {
       setActionLoadingId(null);
       setConfirmModal({ isOpen: false, user: null, nextState: false });
     }
   };
+
+  const isUserUnverified = (u: User) => u.emailVerified === false;
+  const isUserBanned = (u: User) => u.emailVerified !== false && u.enabled === false;
+  const isUserActive = (u: User) => u.emailVerified !== false && u.enabled !== false;
 
   // Filtering
   const filteredUsers = users.filter(user => {
@@ -80,8 +85,9 @@ export const UserManagementPage: React.FC = () => {
     else if (selectedRole === 'ROLE_ADMIN') matchesRole = hasRole('ADMIN');
 
     let matchesStatus = true;
-    if (selectedStatus === 'ACTIVE') matchesStatus = user.enabled === true;
-    else if (selectedStatus === 'BANNED') matchesStatus = user.enabled === false;
+    if (selectedStatus === 'ACTIVE') matchesStatus = isUserActive(user);
+    else if (selectedStatus === 'UNVERIFIED') matchesStatus = isUserUnverified(user);
+    else if (selectedStatus === 'BANNED') matchesStatus = isUserBanned(user);
 
     return matchesSearch && matchesRole && matchesStatus;
   });
@@ -90,7 +96,8 @@ export const UserManagementPage: React.FC = () => {
     u.roles?.some(r => typeof r === 'string' ? r.includes(role) : (r as any).name?.includes(role));
   const countVendors = users.filter(u => userHasRole(u, 'VENDOR')).length;
   const countCustomers = users.filter(u => userHasRole(u, 'USER') && !userHasRole(u, 'VENDOR') && !userHasRole(u, 'ADMIN')).length;
-  const countBanned = users.filter(u => u.enabled === false).length;
+  const countUnverified = users.filter(isUserUnverified).length;
+  const countBanned = users.filter(isUserBanned).length;
 
   return (
     <div className="space-y-6">
@@ -116,7 +123,7 @@ export const UserManagementPage: React.FC = () => {
       </div>
 
       {/* Mini Stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
         <div 
           onClick={() => { setSelectedRole('ALL'); setSelectedStatus('ALL'); }}
           className={`cursor-pointer rounded-xl border p-4 transition ${
@@ -151,6 +158,18 @@ export const UserManagementPage: React.FC = () => {
         >
           <div className="text-xs font-semibold text-[#526071] uppercase tracking-wider">Nhà Cung Cấp (Vendor)</div>
           <div className="text-2xl font-black text-emerald-700 mt-1">{countVendors}</div>
+        </div>
+
+        <div 
+          onClick={() => { setSelectedRole('ALL'); setSelectedStatus('UNVERIFIED'); }}
+          className={`cursor-pointer rounded-xl border p-4 transition ${
+            selectedStatus === 'UNVERIFIED' 
+              ? 'border-amber-500/80 bg-amber-500/15 shadow-[0_0_15px_rgba(245,158,11,0.2)] text-[#0F172A]' 
+              : 'border-[#E6E1DA] bg-[#FAF8F5] hover:border-[#CBD5E1] hover:bg-[#F4F1EC]'
+          }`}
+        >
+          <div className="text-xs font-semibold text-[#526071] uppercase tracking-wider">Chờ Xác Thực OTP</div>
+          <div className="text-2xl font-black text-amber-600 mt-1">{countUnverified}</div>
         </div>
 
         <div 
@@ -198,7 +217,8 @@ export const UserManagementPage: React.FC = () => {
           >
             <option value="ALL">Tất cả trạng thái</option>
             <option value="ACTIVE">Đang hoạt động</option>
-            <option value="BANNED">Đã bị khóa</option>
+            <option value="UNVERIFIED">Chờ xác thực OTP</option>
+            <option value="BANNED">Đã bị khóa (Blacklist)</option>
           </select>
         </div>
       </div>
@@ -229,7 +249,8 @@ export const UserManagementPage: React.FC = () => {
                 filteredUsers.map((user) => {
                   const isVendor = user.roles?.some(r => typeof r === 'string' ? r.includes('VENDOR') : (r as any).name?.includes('VENDOR'));
                   const isAdmin = user.roles?.some(r => typeof r === 'string' ? r.includes('ADMIN') : (r as any).name?.includes('ADMIN'));
-                  const isLocked = user.enabled === false;
+                  const isUnverified = isUserUnverified(user);
+                  const isLocked = isUserBanned(user);
 
                   return (
                     <tr key={user.id} className="hover:bg-slate-50/80 transition">
@@ -285,7 +306,11 @@ export const UserManagementPage: React.FC = () => {
                       </td>
 
                       <td className="py-3.5 px-4">
-                        {isLocked ? (
+                        {isUnverified ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
+                            <Clock className="h-3 w-3" /> Chờ xác thực OTP
+                          </span>
+                        ) : isLocked ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-700">
                             <Lock className="h-3 w-3" /> Đã khóa (Blacklist)
                           </span>
@@ -302,31 +327,40 @@ export const UserManagementPage: React.FC = () => {
 
                       <td className="py-3.5 px-4 text-right">
                         {!isAdmin && (
-                          <button
-                            onClick={() => setConfirmModal({
-                              isOpen: true,
-                              user,
-                              nextState: isLocked ? true : false,
-                            })}
-                            disabled={actionLoadingId === user.id}
-                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition active:scale-95 ${
-                              isLocked
-                                ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
-                                : 'bg-red-50 text-red-600 hover:bg-red-100 border border-red-200'
-                            }`}
-                          >
-                            {isLocked ? (
-                              <>
-                                <Unlock className="h-3.5 w-3.5" />
-                                Mở khóa
-                              </>
-                            ) : (
-                              <>
-                                <Lock className="h-3.5 w-3.5" />
-                                Khóa tài khoản
-                              </>
-                            )}
-                          </button>
+                          isUnverified ? (
+                            <span
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200"
+                              title="Tài khoản phải tự xác thực mã OTP gửi về email, không thể mở khóa thủ công"
+                            >
+                              <Clock className="h-3 w-3" /> Đợi khách xác thực OTP
+                            </span>
+                          ) : (
+                            <button
+                              onClick={() => setConfirmModal({
+                                isOpen: true,
+                                user,
+                                nextState: isLocked ? true : false,
+                              })}
+                              disabled={actionLoadingId === user.id}
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition active:scale-95 ${
+                                isLocked
+                                  ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
+                                  : 'bg-red-50 text-red-600 hover:bg-red-100 border border-red-200'
+                              }`}
+                            >
+                              {isLocked ? (
+                                <>
+                                  <Unlock className="h-3.5 w-3.5" />
+                                  Mở khóa
+                                </>
+                              ) : (
+                                <>
+                                  <Lock className="h-3.5 w-3.5" />
+                                  Khóa tài khoản
+                                </>
+                              )}
+                            </button>
+                          )
                         )}
                       </td>
                     </tr>

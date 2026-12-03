@@ -38,8 +38,13 @@ export const bookingService = {
     });
   },
 
-  updateBookingStatus: async (id: number, status: string): Promise<ApiResponse<Booking>> => {
-    return await axiosClient.put(`/bookings/${id}/status?status=${status}`);
+  updateBookingStatus: async (id: number, status: string, reason?: string): Promise<ApiResponse<Booking>> => {
+    return await axiosClient.put(`/bookings/${id}/status`, null, {
+      params: {
+        status,
+        ...(reason && reason.trim() ? { reason: reason.trim() } : {}),
+      },
+    });
   },
 
   getVendorBookings: async (): Promise<ApiResponse<Booking[]>> => {

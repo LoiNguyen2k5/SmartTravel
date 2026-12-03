@@ -51,8 +51,10 @@ public class SecurityConfig {
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
                 // Public endpoints
+                .requestMatchers("/api/v1/auth/me").authenticated()
                 .requestMatchers("/api/v1/auth/**").permitAll()
-                .requestMatchers("/api/v1/contact/**").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/contact").permitAll()
+                .requestMatchers("/api/v1/contact/admin/**").hasAuthority("ROLE_ADMIN")
                 .requestMatchers("/api/v1/ai/**").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/tours/**").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/tour-schedules/**").permitAll()

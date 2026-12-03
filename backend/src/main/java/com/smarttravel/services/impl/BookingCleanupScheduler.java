@@ -48,6 +48,7 @@ public class BookingCleanupScheduler {
             booking.setPaidAmount(java.math.BigDecimal.ZERO);
             booking.setRefundedAmount(java.math.BigDecimal.ZERO);
             booking.setCancelledAt(LocalDateTime.now());
+            booking.setCancelledBy("SYSTEM");
             if (booking.getCancellationReason() == null || booking.getCancellationReason().isBlank()) {
                 booking.setCancellationReason("Tự động hủy do quá thời hạn giữ chỗ thanh toán (" + HOLD_SLOT_TIMEOUT_MINUTES + " phút)");
             }

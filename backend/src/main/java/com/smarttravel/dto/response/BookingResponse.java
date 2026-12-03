@@ -56,6 +56,7 @@ public class BookingResponse {
     private Boolean hiddenByCustomer;
     private LocalDateTime cancelledAt;
     private String cancellationReason;
+    private String cancelledBy;
     private String notes;
     private Boolean requiresVisa;
     private Boolean visaOptIn;

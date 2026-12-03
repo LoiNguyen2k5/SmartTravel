@@ -161,8 +161,8 @@ export const ProfileAccountCard: React.FC<ProfileAccountCardProps> = ({
       setPasswordMsg({ text: 'Vui lòng nhập đầy đủ mật khẩu hiện tại và mật khẩu mới.', type: 'error' });
       return;
     }
-    if (newPassword.length < 6) {
-      setPasswordMsg({ text: 'Mật khẩu mới phải có ít nhất 6 ký tự.', type: 'error' });
+    if (newPassword.length < 8) {
+      setPasswordMsg({ text: 'Mật khẩu mới phải có ít nhất 8 ký tự.', type: 'error' });
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -402,9 +402,10 @@ export const ProfileAccountCard: React.FC<ProfileAccountCardProps> = ({
               <label className="block text-xs font-bold text-[#475569] mb-1.5">Mật khẩu mới</label>
               <input
                 type="password"
+                minLength={8}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Ít nhất 6 ký tự"
+                placeholder="Ít nhất 8 ký tự"
                 className="w-full rounded-xl border border-[#E6E1DA] bg-[#FAF8F5] px-4 py-2.5 text-sm text-[#0F172A] placeholder-slate-400 focus:border-[#0D9488] focus:bg-white focus:outline-none"
               />
             </div>

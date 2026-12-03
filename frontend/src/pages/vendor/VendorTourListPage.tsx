@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Compass, Plus, Search, Edit, CalendarDays, Trash2, Archive, CheckCircle2, Sparkles } from 'lucide-react';
+import { Compass, Plus, Search, Edit, CalendarDays, Trash2, Archive, CheckCircle2, Sparkles, Clock, XCircle, AlertTriangle } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { tourService } from '../../services/tourService';
 import { tourScheduleService } from '../../services/tourScheduleService';
-import { Tour } from '../../types/tour';
+import { Tour, TourStatus } from '../../types/tour';
 import { AdminSentimentModal } from '../../components/admin/AdminSentimentModal';
 
 export const VendorTourListPage: React.FC = () => {
@@ -12,7 +12,7 @@ export const VendorTourListPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
-  const [lifecycleFilter, setLifecycleFilter] = useState<'ACTIVE' | 'ARCHIVED' | 'ALL'>('ACTIVE');
+  const [lifecycleFilter, setLifecycleFilter] = useState<'ACTIVE' | 'PENDING_APPROVAL' | 'REJECTED' | 'ARCHIVED' | 'ALL'>('ACTIVE');
   const [sentimentTour, setSentimentTour] = useState<{ id?: number; title: string } | null>(null);
   const [showSentimentModal, setShowSentimentModal] = useState<boolean>(false);
 
@@ -45,12 +45,21 @@ export const VendorTourListPage: React.FC = () => {
     }
   };
 
+  const countRejected = tours.filter((t) => t.status === TourStatus.REJECTED).length;
+  const countPending = tours.filter((t) => t.status === TourStatus.PENDING_APPROVAL).length;
+
   const filteredTours = tours.filter((t) => {
     const hasUpcoming = tourScheduleService.hasUpcomingSchedule(t.id);
-    const matchesLifecycle = 
+    const isRejected = t.status === TourStatus.REJECTED;
+    const isPending = t.status === TourStatus.PENDING_APPROVAL;
+    const isActiveApproved = t.status === TourStatus.ACTIVE || (t.status as any) === 'APPROVED';
+
+    const matchesLifecycle =
       lifecycleFilter === 'ALL' ||
-      (lifecycleFilter === 'ACTIVE' && hasUpcoming) ||
-      (lifecycleFilter === 'ARCHIVED' && !hasUpcoming);
+      (lifecycleFilter === 'ACTIVE' && isActiveApproved && hasUpcoming) ||
+      (lifecycleFilter === 'PENDING_APPROVAL' && isPending) ||
+      (lifecycleFilter === 'REJECTED' && isRejected) ||
+      (lifecycleFilter === 'ARCHIVED' && isActiveApproved && !hasUpcoming);
 
     const matchesCat = categoryFilter === 'ALL' || (t.category as any) === categoryFilter;
     const q = searchQuery.toLowerCase();
@@ -85,26 +94,41 @@ export const VendorTourListPage: React.FC = () => {
         </div>
       </div>
 
-      {/* LIFECYCLE TABS (Đang mở bán vs Lịch sử đã kết thúc) */}
+      {/* LIFECYCLE & MODERATION TABS */}
       <div className="flex flex-wrap items-center gap-2">
         {[
-          { id: 'ACTIVE', label: 'Đang Mở Bán (Active Tours)', icon: CheckCircle2, desc: 'Tour có lịch tương lai' },
-          { id: 'ARCHIVED', label: 'Lịch Sử Đã Kết Thúc (Archived)', icon: Archive, desc: 'Tour đã qua ngày đi / lưu trữ đối soát' },
-          { id: 'ALL', label: 'Tất Cả Tour', icon: Compass, desc: 'Toàn bộ danh mục' },
+          { id: 'ACTIVE', label: 'Đang Mở Bán', icon: CheckCircle2, color: 'text-emerald-500', count: undefined },
+          { id: 'PENDING_APPROVAL', label: 'Chờ Admin Duyệt', icon: Clock, color: 'text-amber-500', count: countPending },
+          { id: 'REJECTED', label: 'Bị Từ Chối', icon: XCircle, color: 'text-rose-500', count: countRejected },
+          { id: 'ARCHIVED', label: 'Đã Kết Thúc', icon: Archive, color: 'text-slate-500', count: undefined },
+          { id: 'ALL', label: 'Tất Cả Tour', icon: Compass, color: 'text-sky-500', count: tours.length },
         ].map((tab) => {
           const IconC = tab.icon;
           return (
             <button
               key={tab.id}
               onClick={() => setLifecycleFilter(tab.id as any)}
-              className={`px-4 py-2.5 rounded-2xl text-xs font-bold transition flex items-center gap-2 ${
+              className={`px-4 py-2.5 rounded-2xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
                 lifecycleFilter === tab.id
-                  ? 'bg-white text-[#0F172A] shadow-md'
+                  ? 'bg-[#0B3B49] text-white shadow-md'
                   : 'text-slate-600 hover:bg-slate-100 bg-white border border-slate-200'
               }`}
             >
-              <IconC className="h-4 w-4 text-emerald-500" />
+              <IconC className={`h-4 w-4 ${lifecycleFilter === tab.id ? 'text-[#5EEAD4]' : tab.color}`} />
               <span>{tab.label}</span>
+              {tab.count !== undefined && tab.count > 0 && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+                    tab.id === 'REJECTED'
+                      ? 'bg-rose-600 text-white'
+                      : lifecycleFilter === tab.id
+                        ? 'bg-white/20 text-white'
+                        : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              )}
             </button>
           );
         })}
@@ -149,7 +173,16 @@ export const VendorTourListPage: React.FC = () => {
         <div className="flex items-center justify-between border-b border-slate-100 pb-4">
           <div>
             <h3 className="font-extrabold text-slate-900 text-base">
-              {lifecycleFilter === 'ACTIVE' ? 'Tour Đang Mở Bán' : lifecycleFilter === 'ARCHIVED' ? 'Kho Lưu Trữ Tour Đã Kết Thúc' : 'Danh Sách Tất Cả Tour'} ({filteredTours.length})
+              {lifecycleFilter === 'ACTIVE'
+                ? 'Tour Đang Mở Bán'
+                : lifecycleFilter === 'PENDING_APPROVAL'
+                  ? 'Tour Đang Chờ Admin Kiểm Duyệt'
+                  : lifecycleFilter === 'REJECTED'
+                    ? 'Tour Bị Admin Từ Chối (Cần Chỉnh Sửa)'
+                    : lifecycleFilter === 'ARCHIVED'
+                      ? 'Kho Lưu Trữ Tour Đã Kết Thúc'
+                      : 'Danh Sách Tất Cả Tour'}{' '}
+              ({filteredTours.length})
             </h3>
             <p className="text-xs text-slate-500">
               {lifecycleFilter === 'ACTIVE' 
@@ -187,15 +220,40 @@ export const VendorTourListPage: React.FC = () => {
                       <span className="absolute top-3 left-3 bg-white backdrop-blur-md text-[#0F172A] text-[10px] font-mono font-bold px-2.5 py-1 rounded-lg">
                         {t.tourCode}
                       </span>
-                      <span className={`absolute top-3 right-3 text-white text-[10px] font-bold px-2.5 py-1 rounded-lg ${
-                        hasUpcoming ? 'bg-emerald-600' : 'bg-slate-700'
-                      }`}>
-                        {hasUpcoming ? 'Đang Mở Bán' : 'Đã Kết Thúc'}
+                      <span
+                        className={`absolute top-3 right-3 text-white text-[10px] font-bold px-2.5 py-1 rounded-lg ${
+                          t.status === TourStatus.REJECTED
+                            ? 'bg-rose-600'
+                            : t.status === TourStatus.PENDING_APPROVAL
+                              ? 'bg-amber-500'
+                              : hasUpcoming
+                                ? 'bg-emerald-600'
+                                : 'bg-slate-700'
+                        }`}
+                      >
+                        {t.status === TourStatus.REJECTED
+                          ? 'Bị Từ Chối'
+                          : t.status === TourStatus.PENDING_APPROVAL
+                            ? 'Chờ Duyệt'
+                            : hasUpcoming
+                              ? 'Đang Mở Bán'
+                              : 'Đã Kết Thúc'}
                       </span>
                     </div>
 
                     <div className="p-4 space-y-2.5">
                       <h4 className="font-black text-slate-900 text-sm line-clamp-2 leading-snug">{t.title}</h4>
+                      {t.status === TourStatus.REJECTED && (
+                        <div className="rounded-xl bg-rose-50 border border-rose-200 p-2.5 text-[11px] text-rose-800 space-y-1">
+                          <div className="font-extrabold flex items-center gap-1 text-rose-700">
+                            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                            Admin đã từ chối kiểm duyệt tour này
+                          </div>
+                          <p className="leading-relaxed">
+                            <strong>Lý do:</strong> {t.rejectionReason || 'Nội dung hoặc hình ảnh chưa đạt yêu cầu. Vui lòng cập nhật và gửi duyệt lại.'}
+                          </p>
+                        </div>
+                      )}
                       <p className="text-xs text-slate-500">
                         Khởi hành: <strong>{t.departureLocation}</strong> | Thời lượng: {t.durationDays}N{t.durationNights}Đ
                       </p>

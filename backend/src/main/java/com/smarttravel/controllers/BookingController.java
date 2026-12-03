@@ -100,8 +100,11 @@ public class BookingController {
     @Operation(summary = "Cập nhật trạng thái đơn đặt tour")
     public ResponseEntity<ApiResponse<BookingResponse>> updateBookingStatus(
             @PathVariable Long id,
-            @RequestParam com.smarttravel.enums.BookingStatus status) {
-        BookingResponse booking = bookingService.updateBookingStatus(id, status);
+            @RequestParam com.smarttravel.enums.BookingStatus status,
+            @RequestParam(required = false) String reason,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        String actorEmail = userDetails != null ? userDetails.getUsername() : null;
+        BookingResponse booking = bookingService.updateBookingStatus(id, status, reason, actorEmail);
         return ResponseEntity.ok(ApiResponse.success("Cập nhật trạng thái thành công", booking));
     }
 

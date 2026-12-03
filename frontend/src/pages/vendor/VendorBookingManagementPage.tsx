@@ -40,6 +40,11 @@ export const VendorBookingManagementPage: React.FC = () => {
   const [refundSuccessMsg, setRefundSuccessMsg] = useState<string | null>(null);
   const [processingRefund, setProcessingRefund] = useState(false);
 
+  // Vendor Cancellation Modal State (Mục 7: tách biệt hủy do Đại lý + lý do + email thông báo)
+  const [cancelModalBooking, setCancelModalBooking] = useState<Booking | null>(null);
+  const [vendorCancelReason, setVendorCancelReason] = useState<string>('');
+  const [cancellingBooking, setCancellingBooking] = useState<boolean>(false);
+
   const getEffectivePaid = (b: Booking): number => {
     if (b.paidAmount !== undefined && b.paidAmount !== null) {
       return Math.max(0, Number(b.paidAmount));
@@ -80,16 +85,37 @@ export const VendorBookingManagementPage: React.FC = () => {
     );
   };
 
-  const handleUpdateStatus = async (bookingId: number, newStatus: any): Promise<boolean> => {
+  const handleUpdateStatus = async (bookingId: number, newStatus: any, reason?: string): Promise<boolean> => {
     try {
-      const res = await bookingService.updateBookingStatus(bookingId, newStatus);
-      updateLocalBooking(bookingId, res?.data || { status: newStatus });
+      const res = await bookingService.updateBookingStatus(bookingId, newStatus, reason);
+      updateLocalBooking(bookingId, res?.data || { status: newStatus, cancellationReason: reason });
       return true;
     } catch (err: any) {
       const msg = err?.response?.data?.message || 'Không thể cập nhật trạng thái đơn đặt tour.';
       alert(msg);
       console.error('Lỗi khi gửi API cập nhật trạng thái:', err);
       return false;
+    }
+  };
+
+  const handleConfirmVendorCancel = async () => {
+    if (!cancelModalBooking || cancellingBooking) return;
+    if (!vendorCancelReason.trim()) {
+      alert('Vui lòng nhập hoặc chọn lý do hủy đơn để gửi thông báo minh bạch cho khách hàng.');
+      return;
+    }
+    setCancellingBooking(true);
+    try {
+      const ok = await handleUpdateStatus(cancelModalBooking.id, 'CANCELLED', vendorCancelReason.trim());
+      if (ok) {
+        alert(
+          `Đã hủy đơn ${cancelModalBooking.bookingCode} và gửi email thông báo kèm lý do cho khách hàng ${cancelModalBooking.contactName || cancelModalBooking.userName}. Bản ghi đơn hàng vẫn được lưu trên sổ sách để đối soát hoàn tiền 100%.`
+        );
+        setCancelModalBooking(null);
+        setVendorCancelReason('');
+      }
+    } finally {
+      setCancellingBooking(false);
     }
   };
 
@@ -432,6 +458,11 @@ export const VendorBookingManagementPage: React.FC = () => {
                     )}
                     {(b.status === 'CANCELLED' || (b.status as string) === 'REFUNDED') && (
                       <div className="text-[11px] font-semibold space-y-0.5 mt-0.5">
+                        {(b.cancelledBy === 'VENDOR' || b.cancelledBy === 'ADMIN') && (
+                          <div className="inline-block px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-extrabold mb-0.5">
+                            Hủy bởi Đại lý • Hoàn 100%
+                          </div>
+                        )}
                         <div className="text-slate-600">
                           Đã thu: <strong className="text-slate-900">{getEffectivePaid(b).toLocaleString('vi-VN')} đ</strong>
                         </div>
@@ -441,6 +472,11 @@ export const VendorBookingManagementPage: React.FC = () => {
                         {Math.max(0, getEffectivePaid(b) - (b.refundedAmount || 0)) > 0 && (
                           <div className="text-amber-700 font-bold">
                             Giữ lại sổ sách: {Math.max(0, getEffectivePaid(b) - (b.refundedAmount || 0)).toLocaleString('vi-VN')} đ
+                          </div>
+                        )}
+                        {b.cancellationReason && (
+                          <div className="text-[10px] text-slate-500 max-w-xs lg:ml-auto truncate" title={b.cancellationReason}>
+                            Lý do: {b.cancellationReason}
                           </div>
                         )}
                       </div>
@@ -503,14 +539,13 @@ export const VendorBookingManagementPage: React.FC = () => {
                     {!['CANCELLED', 'CHECKED_IN', 'COMPLETED', 'REFUNDED'].includes(b.status) && (
                       <button
                         onClick={() => {
-                          if (window.confirm(`Bạn có chắc muốn duyệt HỦY đơn đặt tour "${b.bookingCode}" của khách ${b.contactName || b.userName} không?`)) {
-                            void handleUpdateStatus(b.id, 'CANCELLED');
-                          }
+                          setCancelModalBooking(b);
+                          setVendorCancelReason('');
                         }}
-                        className="flex items-center gap-1 rounded-xl bg-slate-100 text-rose-600 px-3 py-2 text-xs font-bold hover:bg-rose-50 transition"
-                        title="Duyệt hủy tour"
+                        className="flex items-center gap-1 rounded-xl bg-slate-100 text-rose-600 px-3 py-2 text-xs font-bold hover:bg-rose-50 transition cursor-pointer"
+                        title="Hủy đơn phía Đại lý (yêu cầu nhập lý do và gửi email khách hàng)"
                       >
-                        <XCircle className="h-3.5 w-3.5" /> Duyệt Hủy
+                        <XCircle className="h-3.5 w-3.5" /> Hủy Đơn (Đại Lý)
                       </button>
                     )}
                   </div>
@@ -711,6 +746,90 @@ export const VendorBookingManagementPage: React.FC = () => {
                 </button>
               </div>
             )}
+          </div>
+        </div>
+      )}
+      {/* VENDOR CANCELLATION REASON MODAL */}
+      {cancelModalBooking && (
+        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2 font-black text-slate-900 text-lg">
+                <XCircle className="h-5 w-5 text-rose-600" /> Hủy Đơn Phía Đại Lý
+              </div>
+              <button
+                type="button"
+                onClick={() => setCancelModalBooking(null)}
+                className="text-[#526071] hover:text-slate-700 text-lg font-bold cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3.5 text-xs text-amber-900 space-y-1">
+              <p className="font-bold">
+                Đơn hàng: <span className="font-mono">{cancelModalBooking.bookingCode}</span> — {cancelModalBooking.tourTitle}
+              </p>
+              <p>
+                Khách hàng: <strong>{cancelModalBooking.contactName || cancelModalBooking.userName}</strong> ({cancelModalBooking.contactEmail})
+              </p>
+              <p className="text-[11px] pt-1 text-amber-800">
+                • Khi Đại lý chủ động hủy đơn, hệ thống sẽ <strong>giữ nguyên bản ghi để đối soát</strong>, hoàn trả chỗ trống cho đợt khởi hành và gửi email thông báo kèm lý do (khách đã thanh toán đủ điều kiện <strong>hoàn 100%</strong>).
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-xs font-bold text-slate-700">Chọn nhanh lý do phổ biến:</label>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  'Đoàn chưa đủ số lượng khách tối thiểu để khởi hành',
+                  'Điều kiện thời tiết xấu / thiên tai bất khả kháng',
+                  'Thay đổi lịch khởi hành theo thỏa thuận với khách hàng',
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setVendorCancelReason(preset)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-[11px] font-semibold text-slate-700 border border-slate-200 transition cursor-pointer"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                Lý do hủy đơn gửi tới khách hàng *
+              </label>
+              <textarea
+                rows={3}
+                required
+                value={vendorCancelReason}
+                onChange={(e) => setVendorCancelReason(e.target.value)}
+                placeholder="Nhập lý do cụ thể và hướng dẫn hỗ trợ đổi ngày / hoàn tiền 100%..."
+                className="w-full rounded-xl border border-slate-300 p-3 text-xs focus:border-rose-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={cancellingBooking}
+                onClick={() => setCancelModalBooking(null)}
+                className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                Đóng
+              </button>
+              <button
+                type="button"
+                disabled={cancellingBooking || !vendorCancelReason.trim()}
+                onClick={handleConfirmVendorCancel}
+                className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-extrabold text-white shadow-md transition disabled:opacity-50 cursor-pointer"
+              >
+                {cancellingBooking ? 'Đang hủy & gửi email...' : 'Xác Nhận Hủy & Gửi Email Khách'}
+              </button>
+            </div>
           </div>
         </div>
       )}

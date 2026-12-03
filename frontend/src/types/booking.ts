@@ -38,6 +38,7 @@ export interface Booking {
   hiddenByCustomer?: boolean;
   cancelledAt?: string;
   cancellationReason?: string;
+  cancelledBy?: string;
   note?: string;
   notes?: string;
   requiresVisa?: boolean;

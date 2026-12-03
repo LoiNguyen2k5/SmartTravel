@@ -173,6 +173,7 @@ public class VendorServiceImpl implements VendorService {
                 .hiddenByCustomer(Boolean.TRUE.equals(b.getHiddenByCustomer()))
                 .cancelledAt(b.getCancelledAt())
                 .cancellationReason(b.getCancellationReason())
+                .cancelledBy(b.getCancelledBy())
                 .singleRoomSurcharge(b.getSingleRoomSurcharge())
                 .singleRoomSurchargeAmount(b.getSingleRoomSurchargeAmount())
                 .roomAllocation(b.getRoomAllocation())

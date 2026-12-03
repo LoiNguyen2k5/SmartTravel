@@ -67,6 +67,10 @@ public class AuthController {
     @GetMapping("/me")
     @Operation(summary = "Lấy thông tin tài khoản đang đăng nhập")
     public ResponseEntity<ApiResponse<UserResponse>> getCurrentUser(@AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            return ResponseEntity.status(401)
+                    .body(ApiResponse.error(401, "Phiên đăng nhập không hợp lệ hoặc đã hết hạn."));
+        }
         UserResponse response = authService.getCurrentUser(userDetails.getUsername());
         return ResponseEntity.ok(ApiResponse.success(response));
     }

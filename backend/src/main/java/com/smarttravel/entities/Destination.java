@@ -26,7 +26,7 @@ public class Destination extends BaseEntity {
     @Column(name = "country", nullable = false, length = 100)
     private String country;
 
-    @Column(name = "image_url")
+    @Column(name = "image_url", columnDefinition = "LONGTEXT")
     private String imageUrl;
 
     @Column(name = "latitude")

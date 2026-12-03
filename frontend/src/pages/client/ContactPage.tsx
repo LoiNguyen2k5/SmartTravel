@@ -80,24 +80,13 @@ export const ContactPage: React.FC = () => {
       await contactService.sendContactMessage(form);
       setSent(true);
 
-      // 1. Thêm thông báo hệ thống xác nhận đã tiếp nhận
+      // Ghi nhận thông báo đã tiếp nhận thực tế (không tạo phản hồi CSKH giả lập sau 4 giây)
       notificationService.addNotification({
-        title: `✈️ Đã tiếp nhận yêu cầu: ${form.subject || 'Tư vấn du lịch'}`,
-        message: `Yêu cầu của bạn ("${form.message.slice(0, 50)}...") đã được chuyển tới CSKH. Vui lòng kiểm tra email xác nhận!`,
+        title: `Đã tiếp nhận yêu cầu CSKH: ${form.subject || 'Tư vấn du lịch'}`,
+        message: `Yêu cầu của bạn đã được lưu vào hệ thống CSKH Smart Travel. Chuyên viên sẽ kiểm tra và gửi phản hồi chính thức qua email ${form.email}.`,
         type: 'SYSTEM',
-        sender: 'Hệ thống Smart Travel'
+        sender: 'Hệ thống Smart Travel',
       }, form.email);
-
-      // 2. Sau 4 giây, tự động kích hoạt thông báo phản hồi từ CSKH trên chuông thông báo
-      setTimeout(() => {
-        notificationService.addNotification({
-          title: '🎧 CSKH Smart Travel đã phản hồi câu hỏi của bạn',
-          message: `Chào ${form.name}, chúng tôi đã gửi giải đáp chi tiết cho câu hỏi "${form.message.slice(0, 45)}..." về email ${form.email}.`,
-          replyContent: `Xin chào Quý khách ${form.name}!\n\nĐội ngũ Chăm Sóc Khách Hàng Smart Travel đã tiếp nhận và giải quyết yêu cầu của bạn về chủ đề: "${form.subject || 'Dịch vụ du lịch'}".\n\nNội dung tư vấn chi tiết cùng các chính sách hỗ trợ tốt nhất đã được chuyên viên gửi trực tiếp vào hòm thư email: ${form.email}.\n\nNếu bạn cần hỗ trợ khẩn cấp hoặc tư vấn trực tiếp 1-1, xin vui lòng gọi ngay Hotline 0941 899 554 (8:00 - 17:30).\n\nChúc bạn có những trải nghiệm khám phá đáng nhớ cùng Smart Travel!`,
-          sender: 'Bộ phận CSKH Smart Travel',
-          type: 'CSKH_REPLY'
-        }, form.email);
-      }, 4000);
 
     } catch (err: any) {
       console.error('Error submitting contact form:', err);

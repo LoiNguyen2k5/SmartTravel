@@ -36,6 +36,7 @@ public class TourResponse {
     private Integer remainingSeats;
     private Integer viewCount;
     private TourStatus status;
+    private String rejectionReason;
     private Long vendorId;
     private String vendorName;
     private Long destinationId;
