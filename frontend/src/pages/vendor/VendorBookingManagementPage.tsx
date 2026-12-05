@@ -10,7 +10,8 @@ import {
   Mail, 
   Check, 
   RefreshCw,
-  Globe
+  Globe,
+  CalendarDays
 } from 'lucide-react';
 import { bookingService } from '../../services/bookingService';
 import { tourService } from '../../services/tourService';
@@ -22,17 +23,17 @@ export const VendorBookingManagementPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-
-  // QR Check-in verification modal state
-  const [showQrModal, setShowQrModal] = useState(false);
-  const [qrCodeInput, setQrCodeInput] = useState('');
-  const [verificationResult, setVerificationResult] = useState<{
-    success: boolean;
-    message: string;
-    booking?: Booking;
-    requiresDepositCollection?: boolean;
-  } | null>(null);
   const [processingCheckIn, setProcessingCheckIn] = useState(false);
+
+  const formatBookingDate = (dateStr?: string): string => {
+    if (!dateStr) return '';
+    const trimmed = dateStr.trim();
+    const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
+    if (isoMatch) {
+      return `${isoMatch[3]}/${isoMatch[2]}/${isoMatch[1]}`;
+    }
+    return trimmed;
+  };
 
   // Refund Modal State
   const [selectedRefundBooking, setSelectedRefundBooking] = useState<Booking | null>(null);
@@ -165,98 +166,6 @@ export const VendorBookingManagementPage: React.FC = () => {
     }
   };
 
-  const handleVerifyQrCode = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setVerificationResult(null);
-
-    const cleanInput = qrCodeInput.trim().toUpperCase();
-    if (!cleanInput) return;
-
-    // Search booking matching code or contained in QR payload
-    const found = bookings.find(
-      (b) =>
-        b.bookingCode.toUpperCase() === cleanInput ||
-        cleanInput.includes(b.bookingCode.toUpperCase())
-    );
-
-    if (found) {
-      if (found.status === 'CANCELLED' || (found.status as string) === 'REFUNDED') {
-        setVerificationResult({
-          success: false,
-          message: `CẢNH BÁO: Đơn hàng '${found.bookingCode}' đã bị HỦY / HOÀN TIỀN. Vui lòng không cho du khách làm thủ tục Check-in!`,
-          booking: found,
-        });
-        return;
-      }
-
-      if (found.status === 'PENDING') {
-        setVerificationResult({
-          success: false,
-          message: `Đơn hàng '${found.bookingCode}' chưa hoàn tất thanh toán (PENDING). Không thể Check-in!`,
-          booking: found,
-        });
-        return;
-      }
-
-      if (found.status === 'CHECKED_IN') {
-        setVerificationResult({
-          success: true,
-          message: `Đơn hàng '${found.bookingCode}' đã được Check-in trước đó (Khách đang tham gia chuyến đi).`,
-          booking: found,
-        });
-        return;
-      }
-
-      if (found.status === 'COMPLETED') {
-        setVerificationResult({
-          success: true,
-          message: `Đơn hàng '${found.bookingCode}' đã hoàn thành chuyến đi trước đó (Vé đã sử dụng).`,
-          booking: found,
-        });
-        return;
-      }
-
-      if (found.status === 'DEPOSITED') {
-        const depAmt = (found.depositAmount || Math.round(found.totalPrice * 0.3)).toLocaleString('vi-VN');
-        const remAmt = (found.remainingAmount || (found.totalPrice - Math.round(found.totalPrice * 0.3))).toLocaleString('vi-VN');
-        setVerificationResult({
-          success: false,
-          requiresDepositCollection: true,
-          message: `Khách hàng ${found.contactName || found.userName} mới đặt cọc 30% (${depAmt} đ), còn nợ 70% (${remAmt} đ). Vui lòng thu đủ số tiền còn lại rồi bấm nút xác nhận Check-in bên dưới.`,
-          booking: found,
-        });
-        return;
-      }
-
-      // Valid PAID/CONFIRMED -> transition to CHECKED_IN (not COMPLETED yet)
-      const ok = await handleCheckIn(found, false);
-      if (ok) {
-        setVerificationResult({
-          success: true,
-          message: `Xác nhận Check-in thành công! Khách hàng ${found.contactName || found.userName} đã lên tour (Trạng thái: Đang đi tour). Sau khi kết thúc chuyến đi, hãy bấm "Hoàn thành đợt khởi hành" tại mục Lịch khởi hành.`,
-          booking: { ...found, status: 'CHECKED_IN' },
-        });
-      }
-    } else {
-      setVerificationResult({
-        success: false,
-        message: `Mã vé / QR Code '${cleanInput}' không tồn tại hoặc không thuộc quản lý của bạn.`,
-      });
-    }
-  };
-
-  const handleConfirmDepositAndCheckIn = async (booking: Booking) => {
-    const ok = await handleCheckIn(booking, true);
-    if (ok) {
-      setVerificationResult({
-        success: true,
-        requiresDepositCollection: false,
-        message: `Đã xác nhận thu đủ 70% còn lại và Check-in thành công cho khách ${booking.contactName || booking.userName}! (Trạng thái: Đã Check-in / Đang đi tour).`,
-        booking: { ...booking, status: 'CHECKED_IN', remainingAmount: 0 },
-      });
-    }
-  };
-
   const filteredBookings = bookings.filter((b) => {
     const matchesStatus =
       filterStatus === 'ALL' ||
@@ -266,12 +175,15 @@ export const VendorBookingManagementPage: React.FC = () => {
       (filterStatus === 'COMPLETED' && b.status === 'COMPLETED') ||
       (filterStatus === 'CANCELLED' && (b.status === 'CANCELLED' || (b.status as string) === 'REFUNDED'));
     const q = searchQuery.toLowerCase();
+    const formattedDep = formatBookingDate(b.departureDate).toLowerCase();
     const matchesSearch =
       !q ||
       b.bookingCode.toLowerCase().includes(q) ||
       (b.contactName && b.contactName.toLowerCase().includes(q)) ||
       (b.contactPhone && b.contactPhone.toLowerCase().includes(q)) ||
-      (b.tourTitle && b.tourTitle.toLowerCase().includes(q));
+      (b.tourTitle && b.tourTitle.toLowerCase().includes(q)) ||
+      (b.departureDate && b.departureDate.toLowerCase().includes(q)) ||
+      (formattedDep && formattedDep.includes(q));
 
     return matchesStatus && matchesSearch;
   });
@@ -282,23 +194,12 @@ export const VendorBookingManagementPage: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-extrabold text-slate-900 flex items-center gap-3">
-            <ShoppingBag className="h-8 w-8 text-emerald-600" /> Quản Lý Đơn Đặt Tour & QR Check-in
+            <ShoppingBag className="h-8 w-8 text-emerald-600" /> Quản Lý Đơn Đặt Tour & Check-in
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Tiếp nhận danh sách khách đặt, kiểm tra mã QR vé điện tử khi khách check-in và xử lý đơn hủy
+            Tiếp nhận danh sách khách đặt, xác nhận check-in trực tiếp trên từng đơn và xử lý hoàn/hủy
           </p>
         </div>
-
-        <button
-          onClick={() => {
-            setShowQrModal(true);
-            setVerificationResult(null);
-            setQrCodeInput('');
-          }}
-          className="flex items-center gap-2 rounded-2xl bg-[#0B3B49] px-5 py-3 text-xs font-bold text-white shadow-lg hover:bg-[#0F5264] transition"
-        >
-          <QrCode className="h-4 w-4 text-emerald-700" /> Kiểm Tra Mã QR Check-in
-        </button>
       </div>
 
       {/* FILTER & SEARCH BAR */}
@@ -334,7 +235,7 @@ export const VendorBookingManagementPage: React.FC = () => {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Tìm theo mã đơn, khách, SĐT..."
+            placeholder="Tìm theo mã đơn, khách, SĐT, ngày đi..."
             className="w-full pl-10 pr-4 py-2 rounded-xl border border-slate-200 text-xs font-medium focus:border-emerald-500 focus:outline-none bg-slate-50"
           />
         </div>
@@ -426,6 +327,16 @@ export const VendorBookingManagementPage: React.FC = () => {
                     </div>
 
                     <h4 className="text-sm font-black text-slate-900 line-clamp-1">{b.tourTitle}</h4>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-teal-50 border border-teal-200 px-2.5 py-0.5 font-bold text-teal-800">
+                        <CalendarDays className="h-3.5 w-3.5 text-teal-600" />
+                        Ngày khởi hành:{' '}
+                        {b.departureDate
+                          ? `${formatBookingDate(b.departureDate)}${b.endDate ? ` → ${formatBookingDate(b.endDate)}` : ''}`
+                          : 'Theo lịch hẹn'}
+                      </span>
+                    </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-4 gap-y-1 text-xs text-slate-600 font-medium">
                       <span className="flex items-center gap-1.5">
@@ -555,87 +466,6 @@ export const VendorBookingManagementPage: React.FC = () => {
           </div>
         )}
       </div>
-
-      {/* QR CODE CHECK-IN MODAL */}
-      {showQrModal && (
-        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white rounded-3xl p-5 sm:p-6 md:p-8 max-w-md w-full max-h-[90dvh] overflow-y-auto shadow-2xl space-y-6 animate-in fade-in zoom-in duration-200">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-              <div className="flex items-center gap-2 text-slate-900 font-black text-lg">
-                <QrCode className="h-6 w-6 text-emerald-600" /> Kiểm Tra Vé QR Check-in
-              </div>
-              <button
-                onClick={() => setShowQrModal(false)}
-                className="text-[#526071] hover:text-slate-700 text-lg font-bold"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleVerifyQrCode} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Nhập Mã Booking hoặc Quét Nội dung QR Code *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={qrCodeInput}
-                  onChange={(e) => setQrCodeInput(e.target.value)}
-                  placeholder="VD: BK-A1B2C3D4 hoặc SMARTTRAVEL-E-TICKET|BK-..."
-                  className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm font-mono font-bold focus:border-emerald-500 focus:outline-none uppercase"
-                />
-              </div>
-
-              <button
-                type="submit"
-                className="w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3 text-sm font-bold text-white hover:bg-emerald-500 transition shadow-lg shadow-emerald-900/20"
-              >
-                <CheckCircle className="h-4 w-4" /> Xác Nhận Du Khách Check-in
-              </button>
-            </form>
-
-            {/* Verification Alert Result */}
-            {verificationResult && (
-              <div
-                className={`p-4 rounded-2xl border text-xs font-bold space-y-2 ${
-                  verificationResult.success
-                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                    : 'bg-rose-50 text-rose-800 border-rose-200'
-                }`}
-              >
-                <div className="flex items-center gap-2 font-black text-sm">
-                  {verificationResult.success ? (
-                    <CheckCircle className="h-5 w-5 text-emerald-600" />
-                  ) : (
-                    <XCircle className="h-5 w-5 text-rose-600" />
-                  )}
-                  {verificationResult.success ? 'CHECK-IN THÀNH CÔNG' : 'XÁC NHẬN THẤT BẠI'}
-                </div>
-                <p>{verificationResult.message}</p>
-
-                {verificationResult.booking && (
-                  <div className="pt-2 border-t border-emerald-200/60 text-[11px] space-y-0.5 text-slate-700 font-semibold">
-                    <p>Tour: <strong>{verificationResult.booking.tourTitle}</strong></p>
-                    <p>Khách hàng: <strong>{verificationResult.booking.contactName} ({verificationResult.booking.contactPhone})</strong></p>
-                  </div>
-                )}
-
-                {verificationResult.requiresDepositCollection && verificationResult.booking && (
-                  <button
-                    type="button"
-                    disabled={processingCheckIn}
-                    onClick={() => handleConfirmDepositAndCheckIn(verificationResult.booking!)}
-                    className="mt-2 w-full flex items-center justify-center gap-1.5 rounded-xl bg-amber-600 py-2.5 text-xs font-bold text-white hover:bg-amber-500 transition shadow-sm disabled:opacity-50"
-                  >
-                    <CheckCircle className="h-4 w-4" /> Xác Nhận Đã Thu 70% & Check-in
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
 
       {/* REFUND PROCESS MODAL */}
       {selectedRefundBooking && (
