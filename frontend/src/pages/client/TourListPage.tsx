@@ -56,9 +56,17 @@ export const TourListPage: React.FC = () => {
   const firstItem = tours.length === 0 ? 0 : startIndex + 1;
   const lastItem = Math.min(startIndex + PAGE_SIZE, tours.length);
 
+  const normalizeDepartureParam = (raw: string | null): string => {
+    if (!raw) return 'Tất cả';
+    const trimmed = raw.trim().replace(/\s+/g, ' ');
+    if (/^TP\.\s*Hồ Chí Minh$/i.test(trimmed)) return 'TP. Hồ Chí Minh';
+    return trimmed;
+  };
+
   // Filters state
-  const [departure, setDeparture] = useState<string>(() => searchParams.get('departure') || 'Tất cả');
+  const [departure, setDeparture] = useState<string>(() => normalizeDepartureParam(searchParams.get('departure')));
   const [destination, setDestination] = useState<string>(() => searchParams.get('destination') || 'Tất cả');
+  const [dateFilter, setDateFilter] = useState<string>(() => searchParams.get('date') || '');
   const [transportFilter, setTransportFilter] = useState<'ALL' | TourTransportMode>(() => {
     const raw = searchParams.get('transport')?.toUpperCase();
     return raw === 'FLIGHT' || raw === 'LAND_SEA' ? raw : 'ALL';
@@ -72,6 +80,7 @@ export const TourListPage: React.FC = () => {
   const prevFiltersRef = React.useRef({
     departure,
     destination,
+    dateFilter,
     transportFilter,
     durationFilter,
     categoryFilter,
@@ -105,9 +114,14 @@ export const TourListPage: React.FC = () => {
       setDestination(newDest);
     }
 
-    const newDep = searchParams.get('departure') || 'Tất cả';
+    const newDep = normalizeDepartureParam(searchParams.get('departure'));
     if (newDep !== departure) {
       setDeparture(newDep);
+    }
+
+    const newDate = searchParams.get('date') || '';
+    if (newDate !== dateFilter) {
+      setDateFilter(newDate);
     }
 
     const pageInUrl = searchParams.get('page');
@@ -129,6 +143,7 @@ export const TourListPage: React.FC = () => {
     const filterChanged =
       prev.departure !== departure ||
       prev.destination !== destination ||
+      prev.dateFilter !== dateFilter ||
       prev.transportFilter !== transportFilter ||
       prev.durationFilter !== durationFilter ||
       prev.categoryFilter !== categoryFilter ||
@@ -139,6 +154,7 @@ export const TourListPage: React.FC = () => {
       prevFiltersRef.current = {
         departure,
         destination,
+        dateFilter,
         transportFilter,
         durationFilter,
         categoryFilter,
@@ -155,7 +171,7 @@ export const TourListPage: React.FC = () => {
     }
 
     fetchTours();
-  }, [departure, destination, transportFilter, durationFilter, categoryFilter, budgetFilter, sortBy]);
+  }, [departure, destination, dateFilter, transportFilter, durationFilter, categoryFilter, budgetFilter, sortBy]);
 
   useEffect(() => {
     const handleUpdate = () => {
@@ -192,12 +208,24 @@ export const TourListPage: React.FC = () => {
       liveTours = liveTours.filter((t) => tourScheduleService.hasUpcomingSchedule(t.id));
 
       if (departure !== 'Tất cả') {
+        const depKey = departure.toLowerCase().replace(/\s+/g, '');
         liveTours = liveTours.filter((t) =>
-          t.departureLocation?.toLowerCase().includes(departure.toLowerCase())
+          (t.departureLocation || '').toLowerCase().replace(/\s+/g, '').includes(depKey)
         );
       }
       if (destination !== 'Tất cả') {
         liveTours = liveTours.filter((t) => t.title.toLowerCase().includes(destination.toLowerCase()));
+      }
+      if (dateFilter) {
+        liveTours = liveTours.filter((t) =>
+          tourScheduleService
+            .getUpcomingSchedulesForUser(t.id, t.category, {
+              requiresVisa: t.requiresVisa,
+              visaProcessingDays: t.visaProcessingDays,
+              visaBufferDays: t.visaBufferDays,
+            })
+            .some((s) => s.startDate === dateFilter)
+        );
       }
       if (transportFilter !== 'ALL') {
         liveTours = liveTours.filter((t) => getTourTransportInfo(t).mode === transportFilter);
@@ -243,6 +271,7 @@ export const TourListPage: React.FC = () => {
     setCurrentPage(1);
     setDeparture('Tất cả');
     setDestination('Tất cả');
+    setDateFilter('');
     setTransportFilter('ALL');
     setDurationFilter('ALL');
     setCategoryFilter('ALL');
@@ -321,12 +350,37 @@ export const TourListPage: React.FC = () => {
                 className="w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2.5 text-xs font-semibold text-[#0F172A] focus:border-[#0D9488] focus:bg-white focus:outline-none"
               >
                 <option value="Tất cả">Tất cả điểm khởi hành</option>
-                <option value="TP.Hồ Chí Minh">TP.Hồ Chí Minh</option>
+                <option value="TP. Hồ Chí Minh">TP. Hồ Chí Minh</option>
                 <option value="Hà Nội">Hà Nội</option>
                 <option value="Đà Nẵng">Đà Nẵng</option>
                 <option value="Cần Thơ">Cần Thơ</option>
+                {departure !== 'Tất cả' &&
+                  !['TP. Hồ Chí Minh', 'Hà Nội', 'Đà Nẵng', 'Cần Thơ'].includes(departure) && (
+                    <option value={departure}>{departure}</option>
+                  )}
               </select>
             </div>
+
+            {dateFilter && (
+              <div className="flex items-center justify-between gap-2 rounded-xl bg-teal-50 border border-teal-200 px-3 py-2 text-xs font-bold text-teal-800">
+                <span>Ngày đi: {dateFilter.split('-').reverse().join('/')}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDateFilter('');
+                    setSearchParams((prev) => {
+                      const next = new URLSearchParams(prev);
+                      next.delete('date');
+                      return next;
+                    });
+                  }}
+                  className="text-teal-700 hover:text-rose-600 font-black cursor-pointer"
+                  title="Bỏ lọc ngày khởi hành"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
 
             {/* Điểm đến */}
             <div className="space-y-1.5">

@@ -23,7 +23,7 @@ const homeBlogPosts = posts.filter((post) => [112, 115, 120].includes(post.id));
 export const HomePage: React.FC = () => {
   const navigate = useNavigate();
 
-  const [, setScheduleVer] = useState(0);
+  const [scheduleVer, setScheduleVer] = useState(0);
   const [allTours, setAllTours] = useState<Tour[]>([]);
   const [quickFilter, setQuickFilter] = useState<'ALL' | 'FLIGHT' | 'VISA' | 'NO_VISA' | 'DEPOSIT'>('ALL');
 
@@ -59,17 +59,27 @@ export const HomePage: React.FC = () => {
     return () => window.removeEventListener('tour_schedules_updated', handleScheduleUpdate);
   }, []);
 
-  // Search Widget State
+  // Search Widget State (Cascading: Trong nước / Ngoài nước -> Điểm khởi hành -> Tour -> Ngày khởi hành)
   const [searchTab, setSearchTab] = useState<'DOMESTIC' | 'INTERNATIONAL'>('DOMESTIC');
-  const [departure, setDeparture] = useState('TP.Hồ Chí Minh');
-  const [destination, setDestination] = useState('');
+  const [departure, setDeparture] = useState('');
+  const [selectedTourId, setSelectedTourId] = useState('');
   const [departDate, setDepartDate] = useState('');
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    navigate(
-      `/tours?departure=${encodeURIComponent(departure)}&destination=${encodeURIComponent(destination)}&type=${searchTab}`
-    );
+    if (selectedTourId) {
+      navigate(
+        departDate
+          ? `/tours/${selectedTourId}?date=${encodeURIComponent(departDate)}`
+          : `/tours/${selectedTourId}`
+      );
+      return;
+    }
+    const params = new URLSearchParams();
+    params.set('type', searchTab);
+    if (departure) params.set('departure', departure);
+    if (departDate) params.set('date', departDate);
+    navigate(`/tours?${params.toString()}`);
   };
 
   const flightCount = allTours.filter((t) => getTourTransportInfo(t).mode === 'FLIGHT').length;
@@ -106,12 +116,13 @@ export const HomePage: React.FC = () => {
       {/* 1. DEEP OCEAN EDITORIAL HERO & SEARCH BAR */}
       <LuxuryHero3D
         tours={allTours}
+        scheduleVersion={scheduleVer}
         searchTab={searchTab}
         setSearchTab={setSearchTab}
         departure={departure}
         setDeparture={setDeparture}
-        destination={destination}
-        setDestination={setDestination}
+        selectedTourId={selectedTourId}
+        setSelectedTourId={setSelectedTourId}
         departDate={departDate}
         setDepartDate={setDepartDate}
         onSearchSubmit={handleSearchSubmit}

@@ -1,33 +1,143 @@
-import React from 'react';
+import React, { useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Plane, MapPin, Calendar, Search, ShieldCheck, CheckCircle2 } from 'lucide-react';
+import { Plane, MapPin, Calendar, Search, ShieldCheck, CheckCircle2, Compass } from 'lucide-react';
 import { Tour } from '../../types/tour';
+import { tourScheduleService, formatScheduleDate, computeScheduleStatus } from '../../services/tourScheduleService';
 
 interface LuxuryHero3DProps {
   tours: Tour[];
+  scheduleVersion?: number;
   searchTab: 'DOMESTIC' | 'INTERNATIONAL';
   setSearchTab: (tab: 'DOMESTIC' | 'INTERNATIONAL') => void;
   departure: string;
   setDeparture: (val: string) => void;
-  destination: string;
-  setDestination: (val: string) => void;
+  selectedTourId: string;
+  setSelectedTourId: (val: string) => void;
   departDate: string;
   setDepartDate: (val: string) => void;
   onSearchSubmit: (e: React.FormEvent) => void;
 }
 
+const normalizeLocationLabel = (raw?: string): string => {
+  if (!raw) return '';
+  return raw
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/^TP\.\s*Hồ Chí Minh$/i, 'TP. Hồ Chí Minh');
+};
+
+const normalizeLocationKey = (raw?: string): string =>
+  normalizeLocationLabel(raw).toLowerCase().replace(/\s+/g, '');
+
 export const LuxuryHero3D: React.FC<LuxuryHero3DProps> = ({
+  tours,
+  scheduleVersion = 0,
   searchTab,
   setSearchTab,
   departure,
   setDeparture,
-  destination,
-  setDestination,
+  selectedTourId,
+  setSelectedTourId,
   departDate,
   setDepartDate,
   onSearchSubmit,
 }) => {
   const navigate = useNavigate();
+
+  // 1. Lọc toàn bộ tour theo loại hành trình (Trong nước / Ngoài nước)
+  const categoryTours = useMemo(() => {
+    const byCategory = tours.filter((t) =>
+      searchTab === 'INTERNATIONAL' ? t.category === 'NUOC_NGOAI' : t.category !== 'NUOC_NGOAI'
+    );
+    // Ưu tiên chỉ hiện tour đang có lịch khởi hành sắp tới nếu dữ liệu lịch đã tải xong
+    const withUpcoming = byCategory.filter((t) => tourScheduleService.hasUpcomingSchedule(t.id));
+    return withUpcoming.length > 0 ? withUpcoming : byCategory;
+  }, [tours, searchTab, scheduleVersion]);
+
+  // 2. Danh sách Điểm khởi hành động theo Loại hành trình đang chọn
+  const departureOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    categoryTours.forEach((t) => {
+      const label = normalizeLocationLabel(t.departureLocation);
+      if (!label) return;
+      const key = normalizeLocationKey(label);
+      if (!map.has(key)) {
+        map.set(key, label);
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'vi'));
+  }, [categoryTours]);
+
+  // 3. Danh sách Tour động theo Loại hành trình + Điểm khởi hành (nếu có chọn)
+  const tourOptions = useMemo(() => {
+    if (!departure) return categoryTours;
+    const depKey = normalizeLocationKey(departure);
+    return categoryTours.filter((t) => normalizeLocationKey(t.departureLocation) === depKey);
+  }, [categoryTours, departure]);
+
+  // 4. Danh sách Ngày khởi hành sắp tới (lấy theo Tour đang chọn, hoặc toàn bộ tour trong nhóm)
+  const dateOptions = useMemo(() => {
+    const sourceTours = selectedTourId
+      ? tourOptions.filter((t) => String(t.id) === selectedTourId)
+      : tourOptions;
+
+    const dateMap = new Map<string, { rawDate: string; label: string; tourCount: number; seats?: number }>();
+
+    sourceTours.forEach((t) => {
+      const visaConfig = {
+        requiresVisa: t.requiresVisa,
+        visaProcessingDays: t.visaProcessingDays,
+        visaBufferDays: t.visaBufferDays,
+      };
+      const upcoming = tourScheduleService.getUpcomingSchedulesForUser(t.id, t.category, visaConfig);
+      upcoming.forEach((s) => {
+        const computed = computeScheduleStatus(s, t.category, visaConfig);
+        if (!computed.isBookable) return;
+        const raw = s.startDate;
+        const formatted = formatScheduleDate(raw);
+        const seats = Math.max(0, s.maxParticipants - s.bookedCount);
+        const existing = dateMap.get(raw);
+        if (!existing) {
+          dateMap.set(raw, {
+            rawDate: raw,
+            label: formatted,
+            tourCount: 1,
+            seats: selectedTourId ? seats : undefined,
+          });
+        } else {
+          existing.tourCount += 1;
+        }
+      });
+    });
+
+    return Array.from(dateMap.values()).sort((a, b) => a.rawDate.localeCompare(b.rawDate));
+  }, [tourOptions, selectedTourId, scheduleVersion]);
+
+  // Tự động đồng bộ xóa chọn cũ nếu đổi Loại hành trình / Điểm khởi hành / Tour làm lựa chọn trước không còn hợp lệ
+  useEffect(() => {
+    if (departure && !departureOptions.some((opt) => normalizeLocationKey(opt) === normalizeLocationKey(departure))) {
+      setDeparture('');
+    }
+  }, [departure, departureOptions, setDeparture]);
+
+  useEffect(() => {
+    if (selectedTourId && !tourOptions.some((t) => String(t.id) === selectedTourId)) {
+      setSelectedTourId('');
+    }
+  }, [selectedTourId, tourOptions, setSelectedTourId]);
+
+  useEffect(() => {
+    if (departDate && !dateOptions.some((d) => d.rawDate === departDate)) {
+      setDepartDate('');
+    }
+  }, [departDate, dateOptions, setDepartDate]);
+
+  const handleTabChange = (nextTab: 'DOMESTIC' | 'INTERNATIONAL') => {
+    setSearchTab(nextTab);
+    setDeparture('');
+    setSelectedTourId('');
+    setDepartDate('');
+  };
 
   return (
     <section className="relative bg-[#0B3B49] text-white overflow-hidden">
@@ -97,68 +207,98 @@ export const LuxuryHero3D: React.FC<LuxuryHero3DProps> = ({
           </div>
         </div>
 
-        {/* Bottom Row: Crisp White Search Box Card */}
+        {/* Bottom Row: Crisp White Cascading Quick Tour Search Box */}
         <form
           onSubmit={onSearchSubmit}
           className="bg-white rounded-2xl p-4 sm:p-5 shadow-float border border-[#E6E1DA] text-[#0F172A]"
         >
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end">
-            {/* Điểm khởi hành */}
-            <div className="lg:col-span-3 space-y-1.5">
-              <label className="text-[11px] font-bold text-[#526071] uppercase tracking-wider flex items-center gap-1.5">
-                <MapPin className="h-3.5 w-3.5 text-[#0D9488]" /> Điểm khởi hành
-              </label>
-              <select
-                value={departure}
-                onChange={(e) => setDeparture(e.target.value)}
-                className="w-full h-12 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 text-sm font-semibold text-[#0F172A] focus:border-[#0D9488] focus:bg-white focus:outline-none transition"
-              >
-                <option value="TP.Hồ Chí Minh">TP. Hồ Chí Minh (Sân bay TSN / Q.1)</option>
-                <option value="Hà Nội">Hà Nội (Sân bay Nội Bài)</option>
-                <option value="Đà Nẵng">Đà Nẵng (Sân bay Đà Nẵng)</option>
-                <option value="Cần Thơ">Cần Thơ</option>
-              </select>
-            </div>
-
-            {/* Điểm đến mong muốn */}
-            <div className="lg:col-span-3 space-y-1.5">
-              <label className="text-[11px] font-bold text-[#526071] uppercase tracking-wider flex items-center gap-1.5">
-                <Search className="h-3.5 w-3.5 text-[#0D9488]" /> Điểm đến mong muốn
-              </label>
-              <input
-                type="text"
-                value={destination}
-                onChange={(e) => setDestination(e.target.value)}
-                placeholder="Hàn Quốc, Nhật Bản, Đà Nẵng, Phú Quốc..."
-                className="w-full h-12 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 text-sm font-medium text-[#0F172A] placeholder:text-slate-400 focus:border-[#0D9488] focus:bg-white focus:outline-none transition"
-              />
-            </div>
-
-            {/* Ngày khởi hành */}
-            <div className="lg:col-span-2 space-y-1.5">
-              <label className="text-[11px] font-bold text-[#526071] uppercase tracking-wider flex items-center gap-1.5">
-                <Calendar className="h-3.5 w-3.5 text-[#0D9488]" /> Ngày khởi hành
-              </label>
-              <input
-                type="date"
-                value={departDate}
-                onChange={(e) => setDepartDate(e.target.value)}
-                className="w-full h-12 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-sm font-semibold text-[#0F172A] focus:border-[#0D9488] focus:bg-white focus:outline-none transition"
-              />
-            </div>
-
-            {/* Loại tour & Phương tiện */}
+            {/* 1. Loại hành trình (Trong nước / Ngoài nước) */}
             <div className="lg:col-span-2 space-y-1.5">
               <label className="text-[11px] font-bold text-[#526071] uppercase tracking-wider flex items-center gap-1.5">
                 <Plane className="h-3.5 w-3.5 text-[#0D9488]" /> Loại hành trình
               </label>
               <select
                 value={searchTab}
-                onChange={(e) => setSearchTab(e.target.value as 'DOMESTIC' | 'INTERNATIONAL')}
-                className="w-full h-12 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-sm font-semibold text-[#0F172A] focus:border-[#0D9488] focus:bg-white focus:outline-none transition"
+                onChange={(e) => handleTabChange(e.target.value as 'DOMESTIC' | 'INTERNATIONAL')}
+                className="w-full h-12 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-sm font-bold text-[#0B3B49] focus:border-[#0D9488] focus:bg-white focus:outline-none transition"
               >
                 <option value="DOMESTIC">Tour Trong nước</option>
-                <option value="INTERNATIONAL">Tour Quốc tế (Bay)</option>
+                <option value="INTERNATIONAL">Tour Ngoài nước</option>
+              </select>
+            </div>
+
+            {/* 2. Điểm khởi hành (tự động lọc theo Trong nước / Ngoài nước) */}
+            <div className="lg:col-span-2 space-y-1.5">
+              <label className="text-[11px] font-bold text-[#526071] uppercase tracking-wider flex items-center gap-1.5">
+                <MapPin className="h-3.5 w-3.5 text-[#0D9488]" /> Điểm khởi hành
+              </label>
+              <select
+                value={departure}
+                onChange={(e) => {
+                  setDeparture(e.target.value);
+                  setSelectedTourId('');
+                  setDepartDate('');
+                }}
+                className="w-full h-12 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-sm font-semibold text-[#0F172A] focus:border-[#0D9488] focus:bg-white focus:outline-none transition"
+              >
+                <option value="">Tất cả điểm khởi hành</option>
+                {departureOptions.map((loc) => (
+                  <option key={loc} value={loc}>
+                    {loc}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* 3. Chọn Tour (tự động liệt kê tất cả tour Trong nước / Ngoài nước) */}
+            <div className="lg:col-span-3 space-y-1.5">
+              <label className="text-[11px] font-bold text-[#526071] uppercase tracking-wider flex items-center gap-1.5">
+                <Compass className="h-3.5 w-3.5 text-[#0D9488]" /> Chọn tour
+              </label>
+              <select
+                value={selectedTourId}
+                onChange={(e) => {
+                  setSelectedTourId(e.target.value);
+                  setDepartDate('');
+                }}
+                className="w-full h-12 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-sm font-semibold text-[#0F172A] focus:border-[#0D9488] focus:bg-white focus:outline-none transition"
+              >
+                <option value="">
+                  {searchTab === 'INTERNATIONAL'
+                    ? `Tất cả tour ngoài nước (${tourOptions.length})`
+                    : `Tất cả tour trong nước (${tourOptions.length})`}
+                </option>
+                {tourOptions.map((t) => (
+                  <option key={t.id} value={String(t.id)}>
+                    {t.title} ({(t.price || 0).toLocaleString('vi-VN')}đ)
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* 4. Ngày khởi hành (tự động liệt kê tất cả ngày sắp khởi hành còn nhận khách) */}
+            <div className="lg:col-span-3 space-y-1.5">
+              <label className="text-[11px] font-bold text-[#526071] uppercase tracking-wider flex items-center gap-1.5">
+                <Calendar className="h-3.5 w-3.5 text-[#0D9488]" /> Ngày khởi hành
+              </label>
+              <select
+                value={departDate}
+                onChange={(e) => setDepartDate(e.target.value)}
+                className="w-full h-12 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-sm font-semibold text-[#0F172A] focus:border-[#0D9488] focus:bg-white focus:outline-none transition"
+              >
+                <option value="">
+                  {dateOptions.length > 0
+                    ? `Tất cả ngày khởi hành (${dateOptions.length})`
+                    : 'Chưa có lịch mở bán'}
+                </option>
+                {dateOptions.map((d) => (
+                  <option key={d.rawDate} value={d.rawDate}>
+                    {selectedTourId && d.seats !== undefined
+                      ? `${d.label} (Còn ${d.seats} chỗ)`
+                      : `${d.label} (${d.tourCount} tour)`}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -169,7 +309,7 @@ export const LuxuryHero3D: React.FC<LuxuryHero3DProps> = ({
                 className="w-full h-12 rounded-xl bg-[#D95D39] hover:bg-[#C24E2D] active:scale-[0.99] text-white font-extrabold text-sm transition shadow-md flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Search className="h-4 w-4" />
-                <span>Tìm tour</span>
+                <span>{selectedTourId ? 'Xem tour ngay' : 'Tìm tour'}</span>
               </button>
             </div>
           </div>
@@ -179,7 +319,7 @@ export const LuxuryHero3D: React.FC<LuxuryHero3DProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-300">
           <div className="flex flex-wrap items-center gap-4">
             <span className="inline-flex items-center gap-1.5">
-              <CheckCircle2 className="h-4 w-4 text-[#5EEAD4]" /> 19 Tour trọn gói đang mở bán
+              <CheckCircle2 className="h-4 w-4 text-[#5EEAD4]" /> {tours.length || 19} Tour trọn gói đang mở bán
             </span>
             <span className="inline-flex items-center gap-1.5">
               <CheckCircle2 className="h-4 w-4 text-[#5EEAD4]" /> Tự động xuất Vé điện tử E-Ticket QR

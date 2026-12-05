@@ -171,8 +171,10 @@ export const TourDetailPage: React.FC = () => {
     });
     setSchedulesWithDynamicSeats(mapped);
     if (mapped.length > 0) {
+      const requestedDate = new URLSearchParams(location.search).get('date');
+      const matchedByDate = requestedDate ? mapped.find((s) => s.rawStartDate === requestedDate) : undefined;
       const firstBookable = mapped.find((s) => s.isBookable);
-      setSelectedScheduleId(firstBookable ? firstBookable.id : mapped[0].id);
+      setSelectedScheduleId(matchedByDate ? matchedByDate.id : firstBookable ? firstBookable.id : mapped[0].id);
     }
   };
 
