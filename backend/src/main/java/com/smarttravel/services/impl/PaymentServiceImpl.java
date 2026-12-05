@@ -1018,6 +1018,7 @@ public class PaymentServiceImpl implements PaymentService {
     }
 
     @Override
+    @Transactional
     public Map<String, Object> checkPaymentStatus(String bookingCode) {
         if (bookingCode == null || bookingCode.trim().isEmpty()) {
             return Map.of("isPaid", false, "status", "UNKNOWN");
@@ -1599,6 +1600,10 @@ public class PaymentServiceImpl implements PaymentService {
                     booking.setRemainingAmount(BigDecimal.ZERO);
                 }
             }
+        }
+
+        if (emailService.isEmailUnconfigured()) {
+            throw new BadRequestException("Hệ thống chưa cấu hình dịch vụ gửi email (BREVO_API_KEY/BREVO_SENDER_EMAIL hoặc SPRING_MAIL_USERNAME/SPRING_MAIL_PASSWORD). Vui lòng cấu hình rồi thử lại.");
         }
 
         byte[] invoicePdf = invoicePdfService.generateInvoicePdf(booking, payment);

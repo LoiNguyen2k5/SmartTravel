@@ -186,7 +186,11 @@ export const EditTourPage: React.FC = () => {
           ? 'Đã cập nhật tour và tự động gửi lại cho Admin phê duyệt!'
           : 'Đã cập nhật thông tin tour thành công!'
       );
-      setTimeout(() => navigate('/vendor/tours'), 1500);
+      const redirectUrl =
+        tourStatus === TourStatus.REJECTED || tourStatus === TourStatus.PENDING_APPROVAL
+          ? '/vendor/tours?tab=PENDING_APPROVAL'
+          : '/vendor/tours';
+      setTimeout(() => navigate(redirectUrl), 1500);
     } catch (err: any) {
       setError(err?.response?.data?.message || err?.message || 'Không thể lưu thay đổi.');
     } finally {

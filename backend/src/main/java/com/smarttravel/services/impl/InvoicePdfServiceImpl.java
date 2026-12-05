@@ -10,15 +10,18 @@ import com.smarttravel.services.InvoicePdfService;
 import com.smarttravel.utils.BookingFinancialUtils;
 import com.smarttravel.utils.VietnameseNumberToWords;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 
 import java.awt.Color;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.InputStream;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
+import java.text.Normalizer;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
@@ -26,6 +29,9 @@ import java.util.Locale;
 @Service
 @Slf4j
 public class InvoicePdfServiceImpl implements InvoicePdfService {
+
+    private static final String BUNDLED_FONT_RESOURCE = "fonts/DejaVuSans.ttf";
+    private static volatile byte[] cachedBundledFontBytes;
 
     // Đồng bộ tên pháp nhân chính thức với AboutPage.tsx
     private static final String COMPANY_NAME = BookingFinancialUtils.COMPANY_LEGAL_NAME;
@@ -123,7 +129,8 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
             PdfPCell leftCompanyCell = new PdfPCell();
             leftCompanyCell.setBorder(Rectangle.NO_BORDER);
             leftCompanyCell.setPadding(0);
-            leftCompanyCell.addElement(new Paragraph("✈ " + COMPANY_NAME, fontCompanyTitle));
+            String brandPrefix = baseFont.charExists('✈') ? "✈ " : "";
+            leftCompanyCell.addElement(new Paragraph(brandPrefix + COMPANY_NAME, fontCompanyTitle));
             leftCompanyCell.addElement(new Paragraph("Mã số thuế: " + COMPANY_TAX_CODE + " | Hotline: " + COMPANY_HOTLINE, fontCompanySub));
             leftCompanyCell.addElement(new Paragraph("Địa chỉ: " + COMPANY_ADDRESS, fontCompanySub));
             leftCompanyCell.addElement(new Paragraph("Email: " + COMPANY_EMAIL + " | Web: " + COMPANY_WEBSITE, fontCompanySub));
@@ -209,7 +216,7 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
                         (isRefunded ? "TRẠNG THÁI CHỨNG TỪ: ĐÃ HỦY & HOÀN TIỀN (REFUNDED)" : "TRẠNG THÁI CHỨNG TỪ: ĐÃ HỦY ĐƠN (CANCELLED)"),
                         fontVoidSeal
                 ));
-                cancelCell.addElement(new Paragraph("Thời điểm ghi nhận hủy: " + cancelTime + " | Lý do: " + reasonText, fontTableCell));
+                cancelCell.addElement(new Paragraph("Thời điểm ghi nhận hủy: " + cancelTime + " | Lý do: " + normalizeText(reasonText), fontTableCell));
                 cancelBanner.addCell(cancelCell);
                 document.add(cancelBanner);
             }
@@ -498,7 +505,7 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
             b1.setAlignment(Element.ALIGN_CENTER);
             Paragraph b2 = new Paragraph("(Ký, ghi rõ họ tên hoặc xác nhận qua OTP/Cổng TT)", fontSignSub);
             b2.setAlignment(Element.ALIGN_CENTER);
-            Paragraph b3 = new Paragraph("\n\nĐã xác thực giao dịch trực tuyến\n" + buyerName, fontTableCellBold);
+            Paragraph b3 = new Paragraph("\n\nĐã xác thực giao dịch trực tuyến\n" + normalizeText(buyerName), fontTableCellBold);
             b3.setAlignment(Element.ALIGN_CENTER);
             buyerSignCell.addElement(b1);
             buyerSignCell.addElement(b2);
@@ -597,15 +604,36 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
         table.addCell(vCell);
     }
 
-    private BaseFont resolveUnicodeBaseFont() {
+    BaseFont resolveUnicodeBaseFont() {
+        // 1. Ưu tiên tuyệt đối font Unicode đóng gói sẵn trong JAR (chạy ổn định trên mọi OS/Docker Alpine/Render)
+        try {
+            byte[] fontBytes = getBundledFontBytes();
+            if (fontBytes != null && fontBytes.length > 0) {
+                return BaseFont.createFont(
+                        "DejaVuSans.ttf",
+                        BaseFont.IDENTITY_H,
+                        BaseFont.EMBEDDED,
+                        true,
+                        fontBytes,
+                        null
+                );
+            }
+        } catch (Exception e) {
+            log.warn("Không thể nạp font Unicode đóng gói sẵn ({}): {}", BUNDLED_FONT_RESOURCE, e.getMessage());
+        }
+
+        // 2. Fallback sang font hệ thống (Windows / Linux / Alpine)
         String[] fontCandidates = {
+                "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                "/usr/share/fonts/ttf-dejavu/DejaVuSans.ttf",
+                "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+                "C:/Windows/Fonts/DejaVuSans.ttf",
                 "C:/Windows/Fonts/arial.ttf",
                 "C:/Windows/Fonts/times.ttf",
                 "C:/Windows/Fonts/tahoma.ttf",
                 "C:/Windows/Fonts/calibri.ttf",
-                "C:/Windows/Fonts/segoeui.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-                "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
+                "C:/Windows/Fonts/segoeui.ttf"
         };
 
         for (String path : fontCandidates) {
@@ -619,11 +647,39 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
             }
         }
 
+        log.error("Không tìm thấy bất kỳ font Unicode TTF nào — fallback sang Helvetica WinAnsi (tiếng Việt sẽ bị mất dấu)!");
         try {
             return BaseFont.createFont(BaseFont.HELVETICA, BaseFont.WINANSI, BaseFont.NOT_EMBEDDED);
         } catch (Exception e) {
             throw new RuntimeException("Không thể tạo BaseFont mặc định", e);
         }
+    }
+
+    private byte[] getBundledFontBytes() {
+        if (cachedBundledFontBytes != null) {
+            return cachedBundledFontBytes;
+        }
+        ClassPathResource resource = new ClassPathResource(BUNDLED_FONT_RESOURCE);
+        if (!resource.exists()) {
+            return null;
+        }
+        try (InputStream is = resource.getInputStream()) {
+            byte[] bytes = is.readAllBytes();
+            cachedBundledFontBytes = bytes;
+            return bytes;
+        } catch (Exception e) {
+            log.warn("Lỗi đọc resource font {}: {}", BUNDLED_FONT_RESOURCE, e.getMessage());
+            return null;
+        }
+    }
+
+    private String normalizeText(String text) {
+        if (text == null) {
+            return "";
+        }
+        return Normalizer.isNormalized(text, Normalizer.Form.NFC)
+                ? text
+                : Normalizer.normalize(text, Normalizer.Form.NFC);
     }
 
     private Paragraph createDividerLine(Color color, float thickness, float before, float after) {
@@ -637,13 +693,13 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
 
     private Phrase createFieldPhrase(String label, String value, Font labelFont, Font valFont) {
         Phrase phrase = new Phrase();
-        phrase.add(new Chunk(label, labelFont));
-        phrase.add(new Chunk(value != null ? value : "", valFont));
+        phrase.add(new Chunk(normalizeText(label), labelFont));
+        phrase.add(new Chunk(normalizeText(value), valFont));
         return phrase;
     }
 
     private void addTableHeader(PdfPTable table, String text, Font font, int alignment, Color bgColor) {
-        PdfPCell cell = new PdfPCell(new Phrase(text, font));
+        PdfPCell cell = new PdfPCell(new Phrase(normalizeText(text), font));
         cell.setBackgroundColor(bgColor);
         cell.setHorizontalAlignment(alignment);
         cell.setVerticalAlignment(Element.ALIGN_MIDDLE);
@@ -653,7 +709,7 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
     }
 
     private void addTableRow(PdfPTable table, String text, int alignment, Font font) {
-        PdfPCell cell = new PdfPCell(new Phrase(text, font));
+        PdfPCell cell = new PdfPCell(new Phrase(normalizeText(text), font));
         cell.setHorizontalAlignment(alignment);
         cell.setVerticalAlignment(Element.ALIGN_MIDDLE);
         cell.setPadding(5f);

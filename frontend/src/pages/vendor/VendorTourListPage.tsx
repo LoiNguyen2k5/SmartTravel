@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Compass, Plus, Search, Edit, CalendarDays, Trash2, Archive, CheckCircle2, Sparkles, Clock, XCircle, AlertTriangle } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { tourService } from '../../services/tourService';
 import { tourScheduleService } from '../../services/tourScheduleService';
 import { Tour, TourStatus } from '../../types/tour';
@@ -8,11 +8,24 @@ import { AdminSentimentModal } from '../../components/admin/AdminSentimentModal'
 
 export const VendorTourListPage: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const validTabs = ['ACTIVE', 'PENDING_APPROVAL', 'REJECTED', 'ARCHIVED', 'ALL'] as const;
+  type LifecycleTab = (typeof validTabs)[number];
+  const initialTabParam = searchParams.get('tab') as LifecycleTab | null;
   const [tours, setTours] = useState<Tour[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
-  const [lifecycleFilter, setLifecycleFilter] = useState<'ACTIVE' | 'PENDING_APPROVAL' | 'REJECTED' | 'ARCHIVED' | 'ALL'>('ACTIVE');
+  const [lifecycleFilter, setLifecycleFilter] = useState<LifecycleTab>(
+    initialTabParam && validTabs.includes(initialTabParam) ? initialTabParam : 'ACTIVE'
+  );
+
+  useEffect(() => {
+    const tabParam = searchParams.get('tab') as LifecycleTab | null;
+    if (tabParam && validTabs.includes(tabParam) && tabParam !== lifecycleFilter) {
+      setLifecycleFilter(tabParam);
+    }
+  }, [searchParams]);
   const [sentimentTour, setSentimentTour] = useState<{ id?: number; title: string } | null>(null);
   const [showSentimentModal, setShowSentimentModal] = useState<boolean>(false);
 
@@ -107,7 +120,11 @@ export const VendorTourListPage: React.FC = () => {
           return (
             <button
               key={tab.id}
-              onClick={() => setLifecycleFilter(tab.id as any)}
+              onClick={() => {
+                const nextTab = tab.id as LifecycleTab;
+                setLifecycleFilter(nextTab);
+                setSearchParams(nextTab === 'ACTIVE' ? {} : { tab: nextTab }, { replace: true });
+              }}
               className={`px-4 py-2.5 rounded-2xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
                 lifecycleFilter === tab.id
                   ? 'bg-[#0B3B49] text-white shadow-md'
@@ -185,9 +202,15 @@ export const VendorTourListPage: React.FC = () => {
               ({filteredTours.length})
             </h3>
             <p className="text-xs text-slate-500">
-              {lifecycleFilter === 'ACTIVE' 
-                ? 'Các tour đang hiển thị cho khách hàng đặt mua trên hệ thống' 
-                : 'Lưu trữ tự động các tour đã qua ngày khởi hành để đối soát doanh thu'}
+              {lifecycleFilter === 'ACTIVE'
+                ? 'Các tour đã được Admin duyệt và đang hiển thị cho khách hàng đặt mua trên hệ thống'
+                : lifecycleFilter === 'PENDING_APPROVAL'
+                  ? 'Các tour mới tạo hoặc vừa chỉnh sửa lại đang chờ Quản trị viên xét duyệt trước khi mở bán'
+                  : lifecycleFilter === 'REJECTED'
+                    ? 'Các tour chưa đạt yêu cầu kiểm duyệt — hãy xem lý do từ chối, chỉnh sửa và lưu lại để gửi duyệt lại'
+                    : lifecycleFilter === 'ARCHIVED'
+                      ? 'Lưu trữ tự động các tour đã qua ngày khởi hành để đối soát doanh thu'
+                      : 'Toàn bộ tour thuộc đại lý của bạn ở mọi trạng thái kiểm duyệt'}
             </p>
           </div>
           <span className="text-xs font-bold text-slate-500">Đã lưu trực tiếp MySQL Database</span>
@@ -243,6 +266,12 @@ export const VendorTourListPage: React.FC = () => {
 
                     <div className="p-4 space-y-2.5">
                       <h4 className="font-black text-slate-900 text-sm line-clamp-2 leading-snug">{t.title}</h4>
+                      {t.status === TourStatus.PENDING_APPROVAL && (
+                        <div className="rounded-xl bg-amber-50 border border-amber-200 p-2.5 text-[11px] text-amber-800 flex items-start gap-1.5">
+                          <Clock className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-600" />
+                          <span>Đang chờ Quản trị viên xét duyệt. Tour chưa hiển thị công khai với khách hàng.</span>
+                        </div>
+                      )}
                       {t.status === TourStatus.REJECTED && (
                         <div className="rounded-xl bg-rose-50 border border-rose-200 p-2.5 text-[11px] text-rose-800 space-y-1">
                           <div className="font-extrabold flex items-center gap-1 text-rose-700">

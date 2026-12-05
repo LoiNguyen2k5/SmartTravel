@@ -8,6 +8,7 @@ import com.smarttravel.enums.PaymentStatus;
 import com.smarttravel.enums.RoleEnum;
 import com.smarttravel.enums.TourCategory;
 import com.smarttravel.enums.TourScheduleStatus;
+import com.smarttravel.enums.TourStatus;
 import com.smarttravel.enums.VisaApplicationStatus;
 import com.smarttravel.exceptions.BadRequestException;
 import com.smarttravel.exceptions.ForbiddenException;
@@ -59,6 +60,12 @@ public class BookingServiceImpl implements BookingService {
 
         Tour tour = tourRepository.findById(request.getTourId())
                 .orElseThrow(() -> new ResourceNotFoundException("Tour", "id", request.getTourId()));
+
+        if (tour.getStatus() != null
+                && tour.getStatus() != TourStatus.ACTIVE
+                && tour.getStatus() != TourStatus.APPROVED) {
+            throw new BadRequestException("Tour du lịch này hiện đang chờ kiểm duyệt hoặc chưa mở bán.");
+        }
 
         VisaTemplate visaTemplate = tour.getVisaTemplate();
         boolean hasCustomVisaReqs = tour.getId() != null && visaRequirementRepository.existsByTourId(tour.getId());
@@ -812,6 +819,10 @@ public class BookingServiceImpl implements BookingService {
                 booking.getTourSchedule().getStartDate();
             }
         } catch (Exception ignored) {}
+
+        if (emailService.isEmailUnconfigured()) {
+            throw new BadRequestException("Hệ thống chưa cấu hình dịch vụ gửi email (BREVO_API_KEY/BREVO_SENDER_EMAIL hoặc SPRING_MAIL_USERNAME/SPRING_MAIL_PASSWORD). Vui lòng cấu hình rồi thử lại.");
+        }
 
         Payment payment = paymentRepository.findByBookingId(booking.getId()).orElse(booking.getPayment());
         emailService.sendETicketEmail(booking, payment);

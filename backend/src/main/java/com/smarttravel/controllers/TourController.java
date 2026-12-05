@@ -4,6 +4,7 @@ import com.smarttravel.dto.request.TourCreateRequest;
 import com.smarttravel.dto.response.ApiResponse;
 import com.smarttravel.dto.response.TourResponse;
 import com.smarttravel.enums.TourCategory;
+import com.smarttravel.enums.TourStatus;
 import com.smarttravel.services.TourService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -62,7 +63,10 @@ public class TourController {
             @AuthenticationPrincipal UserDetails userDetails
     ) {
         TourResponse tour = tourService.createTour(request, userDetails.getUsername());
-        return ResponseEntity.status(201).body(ApiResponse.created("Tạo tour du lịch thành công", tour));
+        String message = tour.getStatus() == TourStatus.PENDING_APPROVAL
+                ? "Tạo tour thành công! Tour đang chờ Quản trị viên kiểm duyệt trước khi mở bán."
+                : "Tạo tour du lịch thành công";
+        return ResponseEntity.status(201).body(ApiResponse.created(message, tour));
     }
 
     @PutMapping("/{id}")
