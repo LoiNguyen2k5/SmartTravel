@@ -35,9 +35,16 @@ jobs:
         working-directory: frontend
         run: npx tsc --noEmit
 
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+          cache: "maven"
+
       - name: Validate backend Maven configuration
         working-directory: backend
-        run: mvn -B validate
+        run: mvn -B -U -s ci-settings.xml -Daether.connector.http.retryHandler.count=5 validate
 
   # Chặng 2: Build & chạy Unit Test Backend (Spring Boot + JUnit 5)
   backend-test:
@@ -57,7 +64,7 @@ jobs:
 
       - name: Run Maven tests & build JAR
         working-directory: backend
-        run: mvn -B clean package
+        run: mvn -B -U -s ci-settings.xml -Daether.connector.http.retryHandler.count=5 clean package
 
       - name: Upload JUnit test reports
         if: always()
