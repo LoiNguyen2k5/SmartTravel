@@ -197,7 +197,7 @@ export const CreateTourPage: React.FC = () => {
       const itineraryText = serializeItinerary();
       const mergedGallery = gallery.length > 0 ? gallery : [thumbnailUrl.trim()];
 
-      await tourService.createTour({
+      const res = await tourService.createTour({
         tourCode: generatedCode,
         title: title.trim(),
         description: description.trim(),
@@ -218,8 +218,14 @@ export const CreateTourPage: React.FC = () => {
         visaTemplateId: category === 'NUOC_NGOAI' ? selectedVisaTemplateId : null,
       });
 
-      alert('Tạo Tour du lịch mới thành công! Tour đã được lưu vào hệ thống.');
-      navigate('/vendor/tours');
+      const isPendingApproval = res?.data?.status === 'PENDING_APPROVAL';
+      if (isPendingApproval) {
+        alert('Tạo Tour thành công! Tour đã được gửi cho Quản trị viên kiểm duyệt và sẽ tự động mở bán sau khi được phê duyệt.');
+        navigate('/vendor/tours?tab=PENDING_APPROVAL');
+      } else {
+        alert('Tạo Tour du lịch mới thành công! Tour đã được lưu vào hệ thống.');
+        navigate('/vendor/tours');
+      }
     } catch (err: any) {
       setError(err?.response?.data?.message || err?.message || 'Không thể tạo tour. Vui lòng kiểm tra lại.');
     } finally {
@@ -235,7 +241,7 @@ export const CreateTourPage: React.FC = () => {
             <Plus className="h-7 w-7 text-emerald-600" /> Tạo Tour Du Lịch Mới
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Nhập đầy đủ thông tin, thư viện ảnh, dịch vụ, lịch trình từng ngày và xem trước trước khi đăng bán
+            Nhập đầy đủ thông tin, thư viện ảnh, dịch vụ, lịch trình từng ngày và xem trước trước khi gửi Admin kiểm duyệt
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -676,7 +682,7 @@ export const CreateTourPage: React.FC = () => {
             disabled={loading || uploadingThumb || uploadingGallery}
             className="sm:w-2/3 flex items-center justify-center gap-2 rounded-2xl bg-emerald-600 py-3.5 text-sm font-bold text-white hover:bg-emerald-500 transition shadow-lg disabled:opacity-50 cursor-pointer"
           >
-            <Compass className="h-4 w-4" /> {loading ? 'Đang lưu vào Database...' : 'Lưu & Đăng Tải Tour Về Database'}
+            <Compass className="h-4 w-4" /> {loading ? 'Đang gửi duyệt...' : 'Gửi Admin Kiểm Duyệt & Lưu Tour'}
           </button>
         </div>
       </form>

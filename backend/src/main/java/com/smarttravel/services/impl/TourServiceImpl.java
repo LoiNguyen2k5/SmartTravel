@@ -70,6 +70,10 @@ public class TourServiceImpl implements TourService {
         TourCategory category = request.getCategory() != null ? request.getCategory() : TourCategory.DOMESTIC;
         VisaTemplate visaTemplate = resolveVisaTemplateForCreate(request.getVisaTemplateId(), category, destination);
 
+        boolean isAdmin = vendor.getRoles() != null
+                && vendor.getRoles().stream().anyMatch(r -> r.getName() == RoleEnum.ROLE_ADMIN);
+        TourStatus initialStatus = isAdmin ? TourStatus.ACTIVE : TourStatus.PENDING_APPROVAL;
+
         Tour tour = Tour.builder()
                 .title(request.getTitle())
                 .description(request.getDescription())
@@ -87,7 +91,7 @@ public class TourServiceImpl implements TourService {
                 .cancellationPolicy(request.getCancellationPolicy())
                 .itineraryDetails(request.getItineraryDetails())
                 .remainingSeats(request.getRemainingSeats() != null ? request.getRemainingSeats() : 20)
-                .status(TourStatus.ACTIVE)
+                .status(initialStatus)
                 .vendor(vendor)
                 .destination(destination)
                 .visaTemplate(visaTemplate)

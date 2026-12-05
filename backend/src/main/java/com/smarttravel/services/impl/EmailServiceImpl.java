@@ -40,6 +40,7 @@ import java.util.Map;
 
 
 
+import jakarta.annotation.PostConstruct;
 import jakarta.mail.internet.MimeMessage;
 
 
@@ -95,8 +96,11 @@ public class EmailServiceImpl implements EmailService {
             .build();
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
-    @Value("${spring.mail.username:your-email@gmail.com}")
+    @Value("${spring.mail.username:}")
     private String fromEmail;
+
+    @Value("${spring.mail.password:}")
+    private String mailPassword;
 
     @Value("${app.brevo.api-key:}")
     private String brevoApiKey;
@@ -106,6 +110,50 @@ public class EmailServiceImpl implements EmailService {
 
     @Value("${app.frontend.url:https://smart-travel-tan.vercel.app}")
     private String frontendUrl;
+
+    @PostConstruct
+    void logMailConfigurationStatus() {
+        if (hasBrevoConfigured()) {
+            log.info("📧 Email Service sẵn sàng qua Brevo HTTPS API (sender: {})", resolveSenderEmail());
+        } else if (hasSmtpConfigured()) {
+            log.info("📧 Email Service sẵn sàng qua SMTP (username: {})", fromEmail.trim());
+        } else {
+            log.warn("⚠️ CHƯA CẤU HÌNH EMAIL! Cả BREVO_API_KEY lẫn SPRING_MAIL_USERNAME/SPRING_MAIL_PASSWORD đều đang trống. "
+                    + "Email OTP, Vé điện tử E-Ticket và Hóa đơn PDF sẽ không thể gửi đi cho tới khi cấu hình biến môi trường hoặc file application-local.yml.");
+        }
+    }
+
+    private boolean isValidEmailAddress(String value) {
+        if (value == null) return false;
+        String trimmed = value.trim();
+        return !trimmed.isEmpty() && trimmed.contains("@") && !"your-email@gmail.com".equalsIgnoreCase(trimmed);
+    }
+
+    private boolean hasBrevoConfigured() {
+        return brevoApiKey != null && !brevoApiKey.isBlank() && isValidEmailAddress(resolveSenderEmail());
+    }
+
+    private boolean hasSmtpConfigured() {
+        return isValidEmailAddress(fromEmail) && mailPassword != null && !mailPassword.isBlank();
+    }
+
+    @Override
+    public boolean isEmailUnconfigured() {
+        return !hasBrevoConfigured() && !hasSmtpConfigured();
+    }
+
+    String resolveSenderEmail() {
+        if (brevoApiKey != null && !brevoApiKey.isBlank() && isValidEmailAddress(brevoSenderEmail)) {
+            return brevoSenderEmail.trim();
+        }
+        if (isValidEmailAddress(fromEmail)) {
+            return fromEmail.trim();
+        }
+        if (isValidEmailAddress(brevoSenderEmail)) {
+            return brevoSenderEmail.trim();
+        }
+        return "";
+    }
 
     private String getFrontendBaseUrl() {
         if (frontendUrl == null || frontendUrl.isBlank()) {
@@ -117,10 +165,9 @@ public class EmailServiceImpl implements EmailService {
 
     /**
      * Gửi email qua Brevo HTTPS API (cổng 443) khi có BREVO_API_KEY để vượt giới hạn chặn SMTP trên Render Free;
-     * giữ nguyên JavaMailSender SMTP khi chạy local không cấu hình Brevo.
+     * chỉ dựng MimeMessage và gửi qua JavaMailSender SMTP khi chạy local không cấu hình Brevo.
      */
     private void dispatchEmail(
-            MimeMessage mimeMessage,
             String senderName,
             String toEmail,
             String subject,
@@ -130,57 +177,83 @@ public class EmailServiceImpl implements EmailService {
             String attachmentName,
             byte[] attachmentBytes
     ) throws Exception {
-        if (brevoApiKey == null || brevoApiKey.isBlank()) {
-            mailSender.send(mimeMessage);
+        String resolvedSender = resolveSenderEmail();
+
+        if (brevoApiKey != null && !brevoApiKey.isBlank()) {
+            if (!isValidEmailAddress(resolvedSender)) {
+                throw new IllegalStateException("Chưa cấu hình email người gửi hợp lệ (BREVO_SENDER_EMAIL hoặc SPRING_MAIL_USERNAME).");
+            }
+
+            Map<String, Object> payload = new LinkedHashMap<>();
+            Map<String, String> sender = new LinkedHashMap<>();
+            sender.put("name", senderName);
+            sender.put("email", resolvedSender);
+            payload.put("sender", sender);
+            payload.put("to", List.of(Map.of("email", toEmail.trim())));
+            payload.put("subject", subject);
+            payload.put("htmlContent", htmlContent);
+
+            if (replyToEmail != null && !replyToEmail.isBlank()) {
+                Map<String, String> replyTo = new LinkedHashMap<>();
+                replyTo.put("email", replyToEmail.trim());
+                if (replyToName != null && !replyToName.isBlank()) {
+                    replyTo.put("name", replyToName.trim());
+                }
+                payload.put("replyTo", replyTo);
+            }
+
+            if (attachmentBytes != null && attachmentBytes.length > 0 && attachmentName != null && !attachmentName.isBlank()) {
+                payload.put("attachment", List.of(Map.of(
+                        "name", attachmentName,
+                        "content", Base64.getEncoder().encodeToString(attachmentBytes)
+                )));
+            }
+
+            String jsonBody = OBJECT_MAPPER.writeValueAsString(payload);
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create("https://api.brevo.com/v3/smtp/email"))
+                    .timeout(Duration.ofSeconds(25))
+                    .header("accept", "application/json")
+                    .header("content-type", "application/json")
+                    .header("api-key", brevoApiKey.trim())
+                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8))
+                    .build();
+
+            HttpResponse<String> response = BREVO_HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                throw new IllegalStateException("Brevo API trả mã " + response.statusCode() + ": " + response.body());
+            }
+            log.info("Brevo API đã gửi thành công email [{}] tới {} -> {}", subject, toEmail, response.body());
             return;
         }
 
-        String resolvedSender = (brevoSenderEmail != null && !brevoSenderEmail.isBlank())
-                ? brevoSenderEmail.trim()
-                : (fromEmail != null ? fromEmail.trim() : "");
-        if (resolvedSender.isEmpty() || "your-email@gmail.com".equals(resolvedSender)) {
-            throw new IllegalStateException("Chưa cấu hình email người gửi hợp lệ (SPRING_MAIL_USERNAME hoặc BREVO_SENDER_EMAIL).");
+        if (!hasSmtpConfigured()) {
+            throw new IllegalStateException(
+                    "Chưa cấu hình dịch vụ gửi email (SPRING_MAIL_USERNAME/SPRING_MAIL_PASSWORD cho SMTP local hoặc BREVO_API_KEY/BREVO_SENDER_EMAIL cho Render)."
+            );
         }
 
-        Map<String, Object> payload = new LinkedHashMap<>();
-        Map<String, String> sender = new LinkedHashMap<>();
-        sender.put("name", senderName);
-        sender.put("email", resolvedSender);
-        payload.put("sender", sender);
-        payload.put("to", List.of(Map.of("email", toEmail.trim())));
-        payload.put("subject", subject);
-        payload.put("htmlContent", htmlContent);
-
+        MimeMessage mimeMessage = mailSender.createMimeMessage();
+        MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, true, "UTF-8");
+        helper.setFrom(resolvedSender, senderName);
+        helper.setTo(toEmail.trim());
+        helper.setSubject(subject);
         if (replyToEmail != null && !replyToEmail.isBlank()) {
-            Map<String, String> replyTo = new LinkedHashMap<>();
-            replyTo.put("email", replyToEmail.trim());
-            if (replyToName != null && !replyToName.isBlank()) {
-                replyTo.put("name", replyToName.trim());
+            try {
+                if (replyToName != null && !replyToName.isBlank()) {
+                    helper.setReplyTo(replyToEmail.trim(), replyToName.trim());
+                } else {
+                    helper.setReplyTo(replyToEmail.trim());
+                }
+            } catch (Exception ignored) {
+                helper.setReplyTo(replyToEmail.trim());
             }
-            payload.put("replyTo", replyTo);
         }
-
+        helper.setText(htmlContent, true);
         if (attachmentBytes != null && attachmentBytes.length > 0 && attachmentName != null && !attachmentName.isBlank()) {
-            payload.put("attachment", List.of(Map.of(
-                    "name", attachmentName,
-                    "content", Base64.getEncoder().encodeToString(attachmentBytes)
-            )));
+            helper.addAttachment(attachmentName, new org.springframework.core.io.ByteArrayResource(attachmentBytes), "application/pdf");
         }
-
-        String jsonBody = OBJECT_MAPPER.writeValueAsString(payload);
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create("https://api.brevo.com/v3/smtp/email"))
-                .timeout(Duration.ofSeconds(15))
-                .header("accept", "application/json")
-                .header("content-type", "application/json")
-                .header("api-key", brevoApiKey.trim())
-                .POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8))
-                .build();
-
-        HttpResponse<String> response = BREVO_HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
-        if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            throw new IllegalStateException("Brevo API trả mã " + response.statusCode() + ": " + response.body());
-        }
+        mailSender.send(mimeMessage);
     }
 
 
@@ -210,28 +283,6 @@ public class EmailServiceImpl implements EmailService {
 
 
         try {
-
-
-
-            MimeMessage message = mailSender.createMimeMessage();
-
-
-
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-
-
-
-            helper.setFrom(fromEmail, "Smart Travel Platform");
-
-
-
-            helper.setTo(toEmail);
-
-
-
-            helper.setSubject(subject);
-
-
 
             String htmlContent = "<div style=\"font-family: Arial, sans-serif; max-width: 500px; margin: 0 auto; padding: 24px; border: 1px solid #e5e7eb; border-radius: 12px; background-color: #ffffff;\">"
 
@@ -293,9 +344,7 @@ public class EmailServiceImpl implements EmailService {
 
 
 
-            helper.setText(htmlContent, true);
-
-            dispatchEmail(message, "Smart Travel Platform", toEmail, subject, htmlContent, null, null, null, null);
+            dispatchEmail("Smart Travel Platform", toEmail, subject, htmlContent, null, null, null, null);
 
 
 
@@ -331,7 +380,8 @@ public class EmailServiceImpl implements EmailService {
 
 
 
-        String targetSupportEmail = fromEmail != null && !fromEmail.isBlank() ? fromEmail : "tiemnet.coaching.y3@gmail.com";
+        String resolvedSupport = resolveSenderEmail();
+        String targetSupportEmail = !resolvedSupport.isBlank() ? resolvedSupport : "tiemnet.coaching.y3@gmail.com";
 
 
 
@@ -364,56 +414,6 @@ public class EmailServiceImpl implements EmailService {
 
 
         try {
-
-
-
-            MimeMessage message = mailSender.createMimeMessage();
-
-
-
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-
-
-
-            helper.setFrom(fromEmail, "Smart Travel System");
-
-
-
-            helper.setTo(targetSupportEmail);
-
-
-
-            if (clientEmail != null && !clientEmail.isBlank()) {
-
-
-
-                try {
-
-
-
-                    helper.setReplyTo(clientEmail, fromName);
-
-
-
-                } catch (Exception ignored) {
-
-
-
-                    helper.setReplyTo(clientEmail);
-
-
-
-                }
-
-
-
-            }
-
-
-
-            helper.setSubject(emailSubject);
-
-
 
             String formattedTime = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss - dd/MM/yyyy"));
 
@@ -531,9 +531,7 @@ public class EmailServiceImpl implements EmailService {
 
 
 
-            helper.setText(htmlContent, true);
-
-            dispatchEmail(message, "Smart Travel System", targetSupportEmail, emailSubject, htmlContent, clientEmail, fromName, null, null);
+            dispatchEmail("Smart Travel System", targetSupportEmail, emailSubject, htmlContent, clientEmail, fromName, null, null);
 
 
 
@@ -550,27 +548,7 @@ public class EmailServiceImpl implements EmailService {
 
 
                 try {
-
-
-
-                    MimeMessage clientConfirmMsg = mailSender.createMimeMessage();
-
-
-
-                    MimeMessageHelper clientHelper = new MimeMessageHelper(clientConfirmMsg, true, "UTF-8");
-
-
-
-                    clientHelper.setFrom(fromEmail, "Smart Travel CSKH");
-
-
-
-                    clientHelper.setTo(clientEmail);
-
-
-
                     String clientSubject = "[Smart Travel] Đã tiếp nhận yêu cầu hỗ trợ của bạn - " + safeSubject;
-                    clientHelper.setSubject(clientSubject);
 
 
 
@@ -634,9 +612,7 @@ public class EmailServiceImpl implements EmailService {
 
 
 
-                    clientHelper.setText(clientHtml, true);
-
-                    dispatchEmail(clientConfirmMsg, "Smart Travel CSKH", clientEmail, clientSubject, clientHtml, null, null, null, null);
+                    dispatchEmail("Smart Travel CSKH", clientEmail, clientSubject, clientHtml, null, null, null, null);
 
 
 
@@ -772,24 +748,6 @@ public class EmailServiceImpl implements EmailService {
 
         try {
 
-
-
-            MimeMessage message = mailSender.createMimeMessage();
-
-
-
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-
-
-
-            helper.setFrom(fromEmail, "Smart Travel E-Ticket");
-
-
-
-            helper.setTo(toEmail);
-
-
-
             boolean isDeposit = booking.getStatus() != BookingStatus.PAID
                     && booking.getStatus() != BookingStatus.CONFIRMED
                     && booking.getStatus() != BookingStatus.CHECKED_IN
@@ -858,7 +816,6 @@ public class EmailServiceImpl implements EmailService {
                     : (hasDepositHistory
                             ? "🎫 [Smart Travel] Vé du lịch điện tử chính thức (PAID 100%) - Đơn tour " + bookingCode
                             : "🎫 [Smart Travel] Vé du lịch điện tử (E-Ticket) - Đơn tour " + bookingCode);
-            helper.setSubject(emailSubject);
 
 
 
@@ -899,7 +856,9 @@ public class EmailServiceImpl implements EmailService {
 
             String departureDateText = "Theo lịch trình tiêu chuẩn";
             try {
-                if (booking.getTourSchedule() != null && booking.getTourSchedule().getStartDate() != null) {
+                if (booking.getDepartureDate() != null) {
+                    departureDateText = booking.getDepartureDate().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
+                } else if (booking.getTourSchedule() != null && booking.getTourSchedule().getStartDate() != null) {
                     departureDateText = booking.getTourSchedule().getStartDate().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
                 } else if (booking.getCreatedAt() != null) {
                     departureDateText = booking.getCreatedAt().toLocalDate().plusDays(7).format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
@@ -1432,23 +1391,13 @@ public class EmailServiceImpl implements EmailService {
 
 
 
-            helper.setText(htmlContent, true);
-
-            dispatchEmail(message, "Smart Travel E-Ticket", toEmail, emailSubject, htmlContent, null, null, null, null);
-
-
+            dispatchEmail("Smart Travel E-Ticket", toEmail, emailSubject, htmlContent, null, null, null, null);
 
             log.info("Vé điện tử E-Ticket đã gửi thành công tới email: {}", toEmail);
 
-
-
         } catch (Exception e) {
 
-
-
-            log.error("Không thể gửi Vé điện tử thực tế tới {}. Lý do: {}. (Hãy kiểm tra cấu hình spring.mail)", toEmail, e.getMessage());
-
-
+            log.error("Không thể gửi Vé điện tử thực tế tới {}. Lý do: {}", toEmail, e.getMessage(), e);
 
         }
 
@@ -1534,24 +1483,6 @@ public class EmailServiceImpl implements EmailService {
 
         try {
 
-
-
-            MimeMessage message = mailSender.createMimeMessage();
-
-
-
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-
-
-
-            helper.setFrom(fromEmail, "Smart Travel Billing");
-
-
-
-            helper.setTo(toEmail);
-
-
-
             boolean isDeposit = booking.getStatus() != BookingStatus.PAID
                     && booking.getStatus() != BookingStatus.CONFIRMED
                     && booking.getStatus() != BookingStatus.CHECKED_IN
@@ -1629,7 +1560,6 @@ public class EmailServiceImpl implements EmailService {
                     : (hasDepositHistory
                             ? "🧾 [Smart Travel] Hóa đơn GTGT (E-Invoice) 100% tất toán hợp đồng tour " + bookingCode
                             : "🧾 [Smart Travel] Hóa đơn điện tử xác nhận thanh toán đơn tour " + bookingCode);
-            helper.setSubject(emailSubject);
 
 
 
@@ -1902,23 +1832,7 @@ public class EmailServiceImpl implements EmailService {
 
 
 
-            helper.setText(htmlContent, true);
-
-
-
-            if (pdfInvoice != null && pdfInvoice.length > 0) {
-
-
-
-                helper.addAttachment(attachmentFilename, new org.springframework.core.io.ByteArrayResource(pdfInvoice), "application/pdf");
-
-
-
-            }
-
-
-
-            dispatchEmail(message, "Smart Travel Billing", toEmail, emailSubject, htmlContent, null, null, attachmentFilename, pdfInvoice);
+            dispatchEmail("Smart Travel Billing", toEmail, emailSubject, htmlContent, null, null, attachmentFilename, pdfInvoice);
 
             log.info("Hóa đơn điện tử PDF đã gửi kèm email thành công tới: {}", toEmail);
 
@@ -1965,27 +1879,7 @@ public class EmailServiceImpl implements EmailService {
 
 
         try {
-
-
-
-            MimeMessage message = mailSender.createMimeMessage();
-
-
-
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-
-
-
-            helper.setFrom(fromEmail, "Smart Travel Partner Portal");
-
-
-
-            helper.setTo(toEmail);
-
-
-
             String emailSubject = "🎉 [SmartTravel] Chúc mừng! Hồ sơ đối tác " + businessName + " đã được phê duyệt";
-            helper.setSubject(emailSubject);
 
 
 
@@ -2097,9 +1991,7 @@ public class EmailServiceImpl implements EmailService {
 
 
 
-            helper.setText(htmlContent, true);
-
-            dispatchEmail(message, "Smart Travel Partner Portal", toEmail, emailSubject, htmlContent, null, null, null, null);
+            dispatchEmail("Smart Travel Partner Portal", toEmail, emailSubject, htmlContent, null, null, null, null);
 
 
 
@@ -2148,27 +2040,7 @@ public class EmailServiceImpl implements EmailService {
 
 
         try {
-
-
-
-            MimeMessage message = mailSender.createMimeMessage();
-
-
-
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-
-
-
-            helper.setFrom(fromEmail, "Smart Travel Partner Portal");
-
-
-
-            helper.setTo(toEmail);
-
-
-
             String emailSubject = "⚠️ [SmartTravel] Thông báo kết quả thẩm định hồ sơ đối tác " + businessName;
-            helper.setSubject(emailSubject);
 
 
 
@@ -2276,9 +2148,7 @@ public class EmailServiceImpl implements EmailService {
 
 
 
-            helper.setText(htmlContent, true);
-
-            dispatchEmail(message, "Smart Travel Partner Portal", toEmail, emailSubject, htmlContent, null, null, null, null);
+            dispatchEmail("Smart Travel Partner Portal", toEmail, emailSubject, htmlContent, null, null, null, null);
 
 
 
@@ -2303,12 +2173,7 @@ public class EmailServiceImpl implements EmailService {
             return;
         }
         try {
-            MimeMessage message = mailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-            helper.setFrom(fromEmail, "Smart Travel Visa Support");
-            helper.setTo(toEmail);
             String emailSubject = "[Smart Travel] Cập nhật tiến độ hồ sơ Visa #" + bookingCode + " - " + statusLabel;
-            helper.setSubject(emailSubject);
 
             String safeName = customerName != null && !customerName.isBlank() ? customerName : "Quý khách";
             String safeTour = tourTitle != null ? tourTitle : "Tour du lịch quốc tế";
@@ -2326,8 +2191,7 @@ public class EmailServiceImpl implements EmailService {
                     + "<div style=\"margin-top:24px;text-align:center;\"><a href=\"" + getFrontendBaseUrl() + "/my-bookings\" style=\"display:inline-block;background-color:#0284c7;color:#ffffff;padding:10px 22px;border-radius:8px;text-decoration:none;font-weight:bold;\">Xem Chi Tiết Hồ Sơ</a></div>"
                     + "</div>";
 
-            helper.setText(htmlContent, true);
-            dispatchEmail(message, "Smart Travel Visa Support", toEmail, emailSubject, htmlContent, null, null, null, null);
+            dispatchEmail("Smart Travel Visa Support", toEmail, emailSubject, htmlContent, null, null, null, null);
             log.info("Đã gửi email cập nhật trạng thái Visa [{}] tới {}", statusLabel, toEmail);
         } catch (Exception e) {
             log.warn("Không thể gửi email cập nhật Visa tới {}: {}", toEmail, e.getMessage());
@@ -2425,12 +2289,6 @@ public class EmailServiceImpl implements EmailService {
         log.info("==================================================");
 
         try {
-            MimeMessage message = mailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-            helper.setFrom(fromEmail, "Smart Travel Support");
-            helper.setTo(toEmail);
-            helper.setSubject(emailSubject);
-
             String cancelIntro = isRefund
                     ? "Smart Travel xác nhận đã hoàn tất thủ tục <strong>hoàn tiền</strong> cho đơn đặt tour <strong>" + bookingCode + "</strong> của Quý khách."
                     : ("VENDOR".equalsIgnoreCase(booking.getCancelledBy()) || "ADMIN".equalsIgnoreCase(booking.getCancelledBy())
@@ -2476,8 +2334,7 @@ public class EmailServiceImpl implements EmailService {
                     + "</div>"
                     + "</div>";
 
-            helper.setText(htmlContent, true);
-            dispatchEmail(message, "Smart Travel Support", toEmail, emailSubject, htmlContent, null, null, null, null);
+            dispatchEmail("Smart Travel Support", toEmail, emailSubject, htmlContent, null, null, null, null);
             log.info("Đã gửi email {} thành công tới: {}", isRefund ? "hoàn tiền" : "hủy đơn", toEmail);
         } catch (Exception e) {
             log.error("Không thể gửi email hủy/hoàn tiền tới {}. Lý do: {}", toEmail, e.getMessage());
@@ -2491,12 +2348,7 @@ public class EmailServiceImpl implements EmailService {
             return;
         }
         try {
-            MimeMessage message = mailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-            helper.setFrom(fromEmail, "Smart Travel CSKH");
-            helper.setTo(toEmail);
             String emailSubject = "[Smart Travel CSKH] Phản hồi yêu cầu: " + (originalSubject != null ? originalSubject : "Hỗ trợ khách hàng");
-            helper.setSubject(emailSubject);
 
             String safeName = (customerName != null && !customerName.isBlank()) ? customerName : "Quý khách";
             String safeReply = replyContent != null ? replyContent.replace("\n", "<br/>") : "";
@@ -2512,8 +2364,7 @@ public class EmailServiceImpl implements EmailService {
                     + "<div style=\"margin-top: 20px; text-align: center;\"><a href=\"" + getFrontendBaseUrl() + "\" style=\"display: inline-block; background: #0284c7; color: #ffffff; padding: 10px 22px; border-radius: 8px; text-decoration: none; font-weight: bold; font-size: 13px;\">Truy cập Smart Travel</a></div>"
                     + "</div>";
 
-            helper.setText(htmlContent, true);
-            dispatchEmail(message, "Smart Travel CSKH", toEmail, emailSubject, htmlContent, null, null, null, null);
+            dispatchEmail("Smart Travel CSKH", toEmail, emailSubject, htmlContent, null, null, null, null);
             log.info("Đã gửi email phản hồi CSKH tới: {}", toEmail);
         } catch (Exception e) {
             log.error("Không thể gửi email phản hồi CSKH tới {}. Lý do: {}", toEmail, e.getMessage());
