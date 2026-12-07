@@ -85,13 +85,25 @@ export const AiChatWidget: React.FC = () => {
     setLoading(true);
 
     try {
-      // Chuẩn bị lịch sử trò chuyện để gửi cho AI
-      const history = messages.slice(-6).map((m) => ({
-        role: m.role,
-        text: m.text,
-      }));
+      // Lọc bỏ tin chào welcome / tin lỗi và đảm bảo lịch sử gửi lên Gemini luôn bắt đầu bằng lượt 'user'
+      const cleanedHistory = messages
+        .filter(
+          (m) =>
+            m.id !== 'welcome' &&
+            !m.id.startsWith('error-') &&
+            m.text?.trim() &&
+            !m.text.includes('đang bận xử lý hoặc kết nối mạng bị gián đoạn')
+        )
+        .slice(-6)
+        .map((m) => ({
+          role: m.role,
+          text: m.text.trim(),
+        }));
+      while (cleanedHistory.length > 0 && cleanedHistory[0].role !== 'user') {
+        cleanedHistory.shift();
+      }
 
-      const res = await aiService.chat(query, history);
+      const res = await aiService.chat(query, cleanedHistory);
 
       const aiMsg: ChatMessage = {
         id: `ai-${Date.now()}`,

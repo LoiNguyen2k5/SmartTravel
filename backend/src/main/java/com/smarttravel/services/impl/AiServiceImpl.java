@@ -22,10 +22,14 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpStatusCodeException;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
 import java.math.BigDecimal;
+import java.text.Normalizer;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -49,13 +53,113 @@ public class AiServiceImpl implements AiService {
     @Value("${gemini.api-url:https://generativelanguage.googleapis.com/v1beta/models}")
     private String geminiApiUrl;
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    private static final String SUPPORT_HOTLINE = "0941 899 554";
+    private static final int MAX_GEMINI_ATTEMPTS = 2;
+
+    RestTemplate restTemplate = createConfiguredRestTemplate();
+    long retryDelayMs = 1000L;
+
+    private static RestTemplate createConfiguredRestTemplate() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(10_000);
+        factory.setReadTimeout(25_000);
+        return new RestTemplate(factory);
+    }
+
+    private String callGeminiWithRetry(String geminiUrl, HttpEntity<Map<String, Object>> entity) {
+        if (geminiApiKey == null || geminiApiKey.isBlank()) {
+            throw new IllegalStateException("Chưa cấu hình GEMINI_API_KEY");
+        }
+        RuntimeException lastError = null;
+        for (int attempt = 1; attempt <= MAX_GEMINI_ATTEMPTS; attempt++) {
+            try {
+                return restTemplate.postForObject(geminiUrl, entity, String.class);
+            } catch (HttpStatusCodeException ex) {
+                lastError = ex;
+                int statusCode = ex.getStatusCode().value();
+                boolean retryable = statusCode == 429 || statusCode >= 500;
+                log.warn("Gemini API trả mã {} ở lần thử {}/{}: {}", statusCode, attempt, MAX_GEMINI_ATTEMPTS, ex.getResponseBodyAsString());
+                if (!retryable || attempt == MAX_GEMINI_ATTEMPTS) {
+                    throw ex;
+                }
+            } catch (ResourceAccessException ex) {
+                lastError = ex;
+                log.warn("Lỗi kết nối mạng tới Gemini ở lần thử {}/{}: {}", attempt, MAX_GEMINI_ATTEMPTS, ex.getMessage());
+                if (attempt == MAX_GEMINI_ATTEMPTS) {
+                    throw ex;
+                }
+            }
+            if (retryDelayMs > 0) {
+                try {
+                    Thread.sleep(retryDelayMs);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw lastError;
+                }
+            }
+        }
+        throw lastError != null ? lastError : new IllegalStateException("Không thể gọi Gemini API");
+    }
+
+    /**
+     * Chuẩn hóa lịch sử hội thoại theo đúng quy định multi-turn của Gemini API:
+     * - Bắt buộc bắt đầu bằng role 'user' (bỏ tin chào 'model' mở đầu).
+     * - Luôn xen kẽ 'user' <-> 'model', không gửi 2 lượt cùng role liền nhau.
+     * - Lượt cuối cùng trong history trước khi nối câu hỏi mới phải là 'model'.
+     */
+    List<Map<String, Object>> buildNormalizedChatContents(List<AiChatMessageDto> history, String currentMessage) {
+        List<Map<String, Object>> contents = new ArrayList<>();
+        String lastRole = null;
+
+        if (history != null && !history.isEmpty()) {
+            for (AiChatMessageDto msg : history) {
+                if (msg == null || msg.getText() == null || msg.getText().isBlank()) {
+                    continue;
+                }
+                String trimmedText = msg.getText().trim();
+                if (trimmedText.contains("đang bận xử lý hoặc kết nối mạng bị gián đoạn")) {
+                    continue;
+                }
+                String role = "model".equalsIgnoreCase(msg.getRole()) ? "model" : "user";
+
+                // Gemini không chấp nhận tin mở đầu là 'model'
+                if (contents.isEmpty() && !"user".equals(role)) {
+                    continue;
+                }
+                // Tránh 2 tin cùng role liền nhau: thay bằng tin mới hơn của cùng role
+                if (role.equals(lastRole)) {
+                    contents.set(contents.size() - 1, Map.of(
+                            "role", role,
+                            "parts", List.of(Map.of("text", trimmedText))
+                    ));
+                } else {
+                    contents.add(Map.of(
+                            "role", role,
+                            "parts", List.of(Map.of("text", trimmedText))
+                    ));
+                    lastRole = role;
+                }
+            }
+        }
+
+        // Trước khi thêm câu hỏi mới ('user'), nếu phần tử cuối của history cũng là 'user' thì bỏ đi để giữ đúng xen kẽ
+        if (!contents.isEmpty() && "user".equals(lastRole)) {
+            contents.remove(contents.size() - 1);
+        }
+
+        contents.add(Map.of(
+                "role", "user",
+                "parts", List.of(Map.of("text", currentMessage != null ? currentMessage.trim() : ""))
+        ));
+        return contents;
+    }
 
     @Override
     public AiChatResponse chat(AiChatRequest request) {
+        List<Tour> availableTours = Collections.emptyList();
         try {
             // 1. Thu thập dữ liệu tour thực tế từ database để làm RAG context cho Gemini
-            List<Tour> availableTours = tourRepository.findAll().stream()
+            availableTours = tourRepository.findAll().stream()
                     .filter(t -> t.getStatus() == TourStatus.ACTIVE)
                     .collect(Collectors.toList());
 
@@ -76,47 +180,26 @@ public class AiServiceImpl implements AiService {
                 ));
             }
 
-            // 2. Xây dựng System Instruction & Prompt
+            // 2. Xây dựng System Instruction (gồm cả quy tắc khóa cổng đặt trước 3 tầng & cọc 30%)
             String systemPrompt = "Bạn là SmartTravel AI Assistant, trợ lý ảo thông minh, thân thiện và chuyên nghiệp của nền tảng du lịch trực tuyến SmartTravel.\n"
                     + "Quy tắc trả lời:\n"
                     + "1. Luôn chào đón nồng nhiệt, tư vấn tận tâm và đưa ra các đề xuất du lịch phù hợp nhất dựa trên ngân sách, số ngày, địa điểm và sở thích của khách.\n"
                     + "2. ƯU TIÊN giới thiệu các tour có thật trong danh sách hệ thống được cung cấp dưới đây. Hãy nêu rõ tên tour và mức giá để khách tham khảo.\n"
-                    + "3. Hướng dẫn chi tiết về quy trình đặt tour, giữ chỗ và thanh toán tự động qua mã VietQR hoặc thẻ Visa/MasterCard.\n"
-                    + "4. Tư vấn đầy đủ về thủ tục hồ sơ làm Visa du lịch quốc tế (hộ chiếu còn hạn ít nhất 6 tháng, căn cước công dân, ảnh thẻ, sao kê tài khoản ngân hàng, thời gian xét duyệt từng nước).\n"
-                    + "5. Trình bày câu trả lời đẹp mắt bằng Markdown (sử dụng in đậm, danh sách gạch đầu dòng, icon/emoji sinh động).\n"
-                    + "6. QUAN TRỌNG: Nếu trong câu trả lời bạn có gợi ý 1 hoặc nhiều tour từ danh sách hệ thống, hãy ghi ở CUỐI CÙNG của câu trả lời duy nhất 1 dòng theo đúng cú pháp sau (ví dụ gợi ý tour ID 1 và 2):\n"
+                    + "3. Hướng dẫn chi tiết về quy trình đặt tour, giữ chỗ tạm thời 3 phút, hỗ trợ thanh toán 100% hoặc đặt cọc 30% giữ chỗ (tất toán 70% còn lại trước ngày khởi hành), thanh toán tự động qua mã VietQR (SePay) hoặc VNPay Sandbox / Thẻ quốc tế.\n"
+                    + "4. Quy tắc khóa cổng đặt trước (cut-off) 3 tầng của SmartTravel: (a) Tour trong nước phải đặt trước tối thiểu 3 ngày; (b) Tour quốc tế miễn Visa phải đặt trước tối thiểu 7 ngày; (c) Tour quốc tế yêu cầu Visa phải đặt trước tối thiểu processingDays + bufferDays ngày theo mẫu Visa của từng tour (thường 8 đến 18 ngày để đại lý sơ duyệt và nộp Lãnh sự quán).\n"
+                    + "5. Tư vấn đầy đủ về thủ tục hồ sơ làm Visa du lịch quốc tế (hộ chiếu còn hạn ít nhất 6 tháng, căn cước công dân, ảnh thẻ, sao kê tài khoản ngân hàng, có thể chọn ủy quyền đại lý làm Visa hoặc tự túc Visa).\n"
+                    + "6. Hotline hỗ trợ chính thức của SmartTravel là " + SUPPORT_HOTLINE + ".\n"
+                    + "7. Trình bày câu trả lời đẹp mắt bằng Markdown (sử dụng in đậm, danh sách gạch đầu dòng, icon/emoji sinh động).\n"
+                    + "8. QUAN TRỌNG: Nếu trong câu trả lời bạn có gợi ý 1 hoặc nhiều tour từ danh sách hệ thống, hãy ghi ở CUỐI CÙNG của câu trả lời duy nhất 1 dòng theo đúng cú pháp sau (ví dụ gợi ý tour ID 1 và 2):\n"
                     + "[SUGGESTED_TOUR_IDS: 1, 2]\n"
                     + "Nếu không có tour nào phù hợp, không cần thêm dòng này.\n\n"
                     + tourCatalog.toString();
 
-            // 3. Chuẩn bị Payload cho Gemini API
-            List<Map<String, Object>> contents = new ArrayList<>();
-
-            // Thêm lịch sử trò chuyện (nếu có)
-            if (request.getHistory() != null && !request.getHistory().isEmpty()) {
-                for (AiChatMessageDto msg : request.getHistory()) {
-                    String role = "model".equalsIgnoreCase(msg.getRole()) ? "model" : "user";
-                    contents.add(Map.of(
-                            "role", role,
-                            "parts", List.of(Map.of("text", msg.getText()))
-                    ));
-                }
-            }
-
-            // Thêm tin nhắn hiện tại kèm system prompt
-            String userPromptWithContext = (contents.isEmpty())
-                    ? systemPrompt + "\n\nCÂU HỎI CỦA KHÁCH HÀNG: " + request.getMessage()
-                    : request.getMessage();
-
-            contents.add(Map.of(
-                    "role", "user",
-                    "parts", List.of(Map.of("text", userPromptWithContext))
-            ));
+            // 3. Chuẩn bị Payload chuẩn multi-turn cho Gemini API (không lặp đôi systemPrompt)
+            List<Map<String, Object>> contents = buildNormalizedChatContents(request.getHistory(), request.getMessage());
 
             Map<String, Object> requestBody = new HashMap<>();
             requestBody.put("contents", contents);
-
-            // Cấu hình systemInstruction cho Gemini
             requestBody.put("systemInstruction", Map.of(
                     "parts", List.of(Map.of("text", systemPrompt))
             ));
@@ -127,13 +210,17 @@ public class AiServiceImpl implements AiService {
             headers.setContentType(MediaType.APPLICATION_JSON);
 
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
-            String responseStr = restTemplate.postForObject(geminiUrl, entity, String.class);
+            String responseStr = callGeminiWithRetry(geminiUrl, entity);
 
             // 4. Phân tích kết quả trả về từ Gemini
             JsonNode rootNode = objectMapper.readTree(responseStr);
             JsonNode candidates = rootNode.path("candidates");
             if (candidates.isArray() && !candidates.isEmpty()) {
-                String fullText = candidates.get(0).path("content").path("parts").get(0).path("text").asText("");
+                JsonNode parts = candidates.get(0).path("content").path("parts");
+                String fullText = (parts.isArray() && !parts.isEmpty()) ? parts.get(0).path("text").asText("") : "";
+                if (fullText.isBlank()) {
+                    return buildSmartLocalFallback(request.getMessage(), availableTours);
+                }
 
                 // Tìm và bóc tách [SUGGESTED_TOUR_IDS: 1, 2]
                 List<AiTourSummaryDto> suggestedTours = new ArrayList<>();
@@ -143,7 +230,7 @@ public class AiServiceImpl implements AiService {
                 if (matcher.find()) {
                     String idsStr = matcher.group(1);
                     String[] ids = idsStr.split(",");
-                    Set<Long> tourIdSet = new HashSet<>();
+                    Set<Long> tourIdSet = new LinkedHashSet<>();
                     for (String id : ids) {
                         try {
                             tourIdSet.add(Long.parseLong(id.trim()));
@@ -154,15 +241,7 @@ public class AiServiceImpl implements AiService {
                         availableTours.stream()
                                 .filter(t -> t.getId().equals(tourId))
                                 .findFirst()
-                                .ifPresent(t -> suggestedTours.add(AiTourSummaryDto.builder()
-                                        .id(t.getId())
-                                        .title(t.getTitle())
-                                        .tourCode(t.getTourCode())
-                                        .price(t.getPrice())
-                                        .departureLocation(t.getDepartureLocation())
-                                        .durationDays(t.getDurationDays())
-                                        .thumbnailUrl(t.getThumbnailUrl())
-                                        .build()));
+                                .ifPresent(t -> suggestedTours.add(toTourSummary(t)));
                     }
 
                     // Xóa tag khỏi câu trả lời hiển thị cho khách
@@ -175,19 +254,143 @@ public class AiServiceImpl implements AiService {
                         .build();
             }
 
-            return AiChatResponse.builder()
-                    .reply("Xin lỗi, hiện tại tôi chưa thể xử lý yêu cầu này. Quý khách vui lòng thử lại sau giây lát!")
-                    .suggestedTours(Collections.emptyList())
-                    .build();
+            return buildSmartLocalFallback(request.getMessage(), availableTours);
 
         } catch (Exception e) {
             log.error("Lỗi khi gọi Gemini AI Chatbot: {}", e.getMessage(), e);
-            // Fallback phản hồi thân thiện nếu API gặp sự cố
+            return buildSmartLocalFallback(request.getMessage(), availableTours);
+        }
+    }
+
+    private AiTourSummaryDto toTourSummary(Tour t) {
+        return AiTourSummaryDto.builder()
+                .id(t.getId())
+                .title(t.getTitle())
+                .tourCode(t.getTourCode())
+                .price(t.getPrice())
+                .departureLocation(t.getDepartureLocation())
+                .durationDays(t.getDurationDays())
+                .thumbnailUrl(t.getThumbnailUrl())
+                .build();
+    }
+
+    private static String stripAccents(String input) {
+        if (input == null) return "";
+        String normalized = Normalizer.normalize(input, Normalizer.Form.NFD);
+        return normalized.replaceAll("\\p{InCombiningDiacriticalMarks}+", "")
+                .replace('đ', 'd')
+                .replace('Đ', 'D')
+                .toLowerCase(Locale.ROOT)
+                .trim();
+    }
+
+    /**
+     * Fallback NLP thông minh dựa trên dữ liệu tour thật từ MySQL khi Gemini API tạm gián đoạn/quá tải.
+     * Đảm bảo khách vẫn nhận được gợi ý tour thật kèm thẻ sản phẩm ngay ở lượt hỏi đầu tiên.
+     */
+    AiChatResponse buildSmartLocalFallback(String rawMessage, List<Tour> availableTours) {
+        String q = stripAccents(rawMessage);
+        List<Tour> safeTours = availableTours != null ? availableTours : Collections.emptyList();
+
+        // 1. Trả lời trực tiếp nhóm câu hỏi chính sách đặt trước / thanh toán / cọc / Visa
+        if (q.contains("dat truoc") || q.contains("bao nhieu ngay") || q.contains("cut-off") || q.contains("cutoff")) {
             return AiChatResponse.builder()
-                    .reply("Dạ chào bạn! Hệ thống Trợ lý AI SmartTravel đang bận xử lý hoặc kết nối mạng bị gián đoạn. Bạn có thể xem danh sách tour nổi bật trực tiếp tại menu **Tour Du Lịch** hoặc liên hệ hotline 1900 8888 để được hỗ trợ tức thì!")
+                    .reply("Quy định thời hạn đặt tour trước ngày khởi hành (3 tầng) trên **SmartTravel**:\n"
+                            + "- **Tour trong nước:** đặt trước tối thiểu **3 ngày**.\n"
+                            + "- **Tour quốc tế miễn Visa:** đặt trước tối thiểu **7 ngày**.\n"
+                            + "- **Tour quốc tế yêu cầu Visa:** đặt trước tối thiểu **số ngày xử lý Lãnh sự + ngày dự phòng đại lý** (thường **8–18 ngày** tùy quốc gia).\n\n"
+                            + "Nếu cần hỗ trợ gấp, bạn có thể gọi hotline **" + SUPPORT_HOTLINE + "**.")
                     .suggestedTours(Collections.emptyList())
                     .build();
         }
+
+        if (q.contains("vietqr") || q.contains("dat coc") || q.contains("thanh toan") || q.contains("30%")) {
+            return AiChatResponse.builder()
+                    .reply("**SmartTravel** hỗ trợ thanh toán linh hoạt:\n"
+                            + "- **Thanh toán 100%** hoặc **Đặt cọc 30% giữ chỗ** (tất toán 70% còn lại trước ngày khởi hành).\n"
+                            + "- **Chuyển khoản VietQR** tự động gạch nợ qua SePay hoặc **VNPay Sandbox / Thẻ quốc tế**.\n"
+                            + "- Sau khi thanh toán thành công, hệ thống tự động gửi **Vé điện tử E-Ticket QR** và **Hóa đơn VAT PDF** qua email.\n\n"
+                            + "Cần hỗ trợ nhanh vui lòng liên hệ hotline **" + SUPPORT_HOTLINE + "**.")
+                    .suggestedTours(Collections.emptyList())
+                    .build();
+        }
+
+        // 2. Lọc tour thật theo từ khóa địa điểm / ngân sách trong CSDL
+        BigDecimal maxBudget = null;
+        Matcher budgetMatcher = Pattern.compile("(?:duoi|toi da|<=|tam|khoang)\\s*(\\d+(?:[.,]\\d+)?)\\s*(?:trieu|tr\\b)").matcher(q);
+        if (budgetMatcher.find()) {
+            try {
+                double millions = Double.parseDouble(budgetMatcher.group(1).replace(',', '.'));
+                maxBudget = BigDecimal.valueOf(millions * 1_000_000L);
+            } catch (NumberFormatException ignored) {}
+        }
+
+        Set<String> stopWords = Set.of(
+                "goi", "y", "cho", "toi", "minh", "em", "anh", "chi", "tour", "du", "lich", "di",
+                "co", "khong", "nao", "ve", "gia", "duoi", "trieu", "dong", "ngan", "sach", "tim",
+                "muon", "can", "tu", "van", "o", "dau", "voi", "va", "cua", "la", "gi", "bao", "nhieu"
+        );
+        List<String> keywords = Arrays.stream(q.split("[^a-z0-9]+"))
+                .filter(w -> w.length() >= 2 && !stopWords.contains(w))
+                .collect(Collectors.toList());
+
+        List<Tour> matched = new ArrayList<>();
+        for (Tour t : safeTours) {
+            if (maxBudget != null && t.getPrice() != null && t.getPrice().compareTo(maxBudget) > 0) {
+                continue;
+            }
+            if (keywords.isEmpty()) {
+                if (maxBudget != null) {
+                    matched.add(t);
+                }
+                continue;
+            }
+            String haystack = stripAccents(
+                    (t.getTitle() != null ? t.getTitle() : "") + " "
+                            + (t.getDepartureLocation() != null ? t.getDepartureLocation() : "") + " "
+                            + (t.getTourCode() != null ? t.getTourCode() : "")
+            );
+            boolean hit = keywords.stream().anyMatch(haystack::contains);
+            if (hit) {
+                matched.add(t);
+            }
+        }
+
+        if (!matched.isEmpty()) {
+            List<Tour> topTours = matched.stream().limit(4).collect(Collectors.toList());
+            StringBuilder sb = new StringBuilder("Dạ chào bạn! Dưới đây là các tour đang mở bán trên **SmartTravel** phù hợp với yêu cầu của bạn:\n");
+            for (Tour t : topTours) {
+                sb.append(String.format("- **%s** (%dN%dĐ) — Giá: **%,.0f đ**\n",
+                        t.getTitle(),
+                        t.getDurationDays() != null ? t.getDurationDays() : 1,
+                        t.getDurationNights() != null ? t.getDurationNights() : 0,
+                        t.getPrice() != null ? t.getPrice().doubleValue() : 0.0));
+            }
+            sb.append("\nBạn có thể bấm trực tiếp vào thẻ tour bên dưới để xem lịch trình & đặt giữ chỗ 30%, hoặc gọi hotline **")
+                    .append(SUPPORT_HOTLINE)
+                    .append("** để được tư vấn nhanh!");
+
+            return AiChatResponse.builder()
+                    .reply(sb.toString())
+                    .suggestedTours(topTours.stream().map(this::toTourSummary).collect(Collectors.toList()))
+                    .build();
+        }
+
+        if (q.contains("visa") || q.contains("ho chieu") || q.contains("lanh su")) {
+            return AiChatResponse.builder()
+                    .reply("Về thủ tục **Visa du lịch quốc tế** trên SmartTravel:\n"
+                            + "- Hồ sơ cơ bản gồm: Hộ chiếu còn hạn tối thiểu 6 tháng, CCCD, ảnh thẻ chuẩn lãnh sự và chứng minh tài chính/công việc.\n"
+                            + "- Khi đặt tour quốc tế cần Visa, bạn có thể chọn **Ủy quyền đại lý làm Visa** (tải bản mềm bảo mật và theo dõi tiến độ ngay trên web) hoặc chọn **Tự túc Visa**.\n\n"
+                            + "Cần tư vấn chi tiết từng quốc gia, vui lòng gọi hotline **" + SUPPORT_HOTLINE + "**.")
+                    .suggestedTours(Collections.emptyList())
+                    .build();
+        }
+
+        List<Tour> featured = safeTours.stream().limit(3).collect(Collectors.toList());
+        return AiChatResponse.builder()
+                .reply("Dạ chào bạn! Hiện tại kết nối tới máy chủ AI đang hơi bận trong giây lát. Bạn có thể tham khảo nhanh các tour nổi bật bên dưới, xem đầy đủ tại mục **Tour Du Lịch** hoặc liên hệ hotline **" + SUPPORT_HOTLINE + "** để được hỗ trợ ngay!")
+                .suggestedTours(featured.stream().map(this::toTourSummary).collect(Collectors.toList()))
+                .build();
     }
 
     @Override
