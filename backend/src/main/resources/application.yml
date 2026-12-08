@@ -50,8 +50,8 @@ spring:
 # Application Custom Properties
 app:
   jwt:
-    # 256-bit HS256 secret key formatted in base64/hex (at least 32 chars)
-    secret: 9a6e8b7c4d3e2f1a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a
+    # Cấu hình qua biến môi trường JWT_SECRET (Render) hoặc application-local.yml (Local) — tối thiểu 32 ký tự (256-bit HS256)
+    secret: ${JWT_SECRET:}
     expiration-ms: 86400000 # 24 hours in milliseconds
     refresh-expiration-ms: 604800000 # 7 days in milliseconds
 

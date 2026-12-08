@@ -22,7 +22,16 @@ public class JwtProvider {
     private long jwtExpirationMs;
 
     private SecretKey getSigningKey() {
+        if (jwtSecret == null || jwtSecret.isBlank()) {
+            throw new IllegalStateException(
+                    "Thiếu cấu hình bảo mật JWT_SECRET (app.jwt.secret). "
+                            + "Vui lòng thiết lập biến môi trường JWT_SECRET tối thiểu 32 ký tự.");
+        }
         byte[] keyBytes = jwtSecret.getBytes(StandardCharsets.UTF_8);
+        if (keyBytes.length < 32) {
+            throw new IllegalStateException(
+                    "Khóa JWT_SECRET quá ngắn (cần tối thiểu 32 byte cho thuật toán HS256).");
+        }
         return Keys.hmacShaKeyFor(keyBytes);
     }
 
