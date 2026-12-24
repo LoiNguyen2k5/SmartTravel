@@ -3,6 +3,8 @@ package com.smarttravel.config;
 import com.smarttravel.entities.*;
 import com.smarttravel.enums.RoleEnum;
 import com.smarttravel.enums.TourCategory;
+import com.smarttravel.enums.TourScheduleStatus;
+import com.smarttravel.enums.TourStatus;
 import com.smarttravel.enums.VendorApplicationStatus;
 import com.smarttravel.repositories.*;
 import lombok.RequiredArgsConstructor;
@@ -14,10 +16,14 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -33,6 +39,7 @@ public class DataInitializer implements CommandLineRunner {
     private final VisaTemplateRepository visaTemplateRepository;
     private final VisaRequirementRepository visaRequirementRepository;
     private final TourRepository tourRepository;
+    private final TourScheduleRepository tourScheduleRepository;
     private final DestinationRepository destinationRepository;
     private final JdbcTemplate jdbcTemplate;
 
@@ -156,6 +163,9 @@ public class DataInitializer implements CommandLineRunner {
 
         // 6. Seed thư viện mẫu Visa mặc định (tách bạch phí dịch vụ đại lý & lệ phí lãnh sự)
         seedDefaultVisaTemplatesAndLinkTours();
+
+        // 7. Seed bổ sung lịch khởi hành đa kịch bản đến hết tháng 02/2027 (idempotent, không ghi đè dữ liệu cũ)
+        seedDemoSchedulesThroughFeb2027();
 
         log.info("Khởi tạo dữ liệu mẫu hoàn tất!");
     }
@@ -413,6 +423,216 @@ public class DataInitializer implements CommandLineRunner {
             log.debug("Bỏ qua kiểm tra nâng cấp kiểu cột {}.{}: {}", tableName, columnName, e.getMessage());
         }
     }
+
+    private void seedDemoSchedulesThroughFeb2027() {
+        List<Tour> tours = tourRepository.findAll();
+        if (tours.isEmpty()) {
+            return;
+        }
+
+        LocalDate today = LocalDate.now();
+        LocalDate febStart = LocalDate.of(2027, 2, 1);
+        LocalDate febEnd = LocalDate.of(2027, 2, 28);
+        int totalInserted = 0;
+
+        for (Tour tour : tours) {
+            if (tour.getId() == null) {
+                continue;
+            }
+            if (tour.getStatus() != TourStatus.ACTIVE && tour.getStatus() != TourStatus.APPROVED) {
+                continue;
+            }
+
+            List<TourSchedule> existing = tourScheduleRepository.findByTourIdOrderByStartDateAsc(tour.getId());
+            boolean alreadySeededFeb = existing.stream()
+                    .anyMatch(s -> s.getStartDate() != null && !s.getStartDate().isBefore(febStart));
+            if (alreadySeededFeb) {
+                continue;
+            }
+
+            Set<LocalDate> usedDates = existing.stream()
+                    .map(TourSchedule::getStartDate)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toCollection(HashSet::new));
+
+            int durationDays = (tour.getDurationDays() != null && tour.getDurationDays() >= 1)
+                    ? tour.getDurationDays()
+                    : 3;
+            int maxCap = resolveDefaultCapacity(tour, existing);
+            int minLeadDays = resolveMinLeadDays(tour);
+            int stagger = (int) (tour.getId() % 3);
+
+            List<TourSchedule> toInsert = new ArrayList<>();
+
+            // 1. Đợt đang diễn ra (IN_PROGRESS cho bảng quản lý vòng đời bên Vendor Portal)
+            boolean hasOngoing = existing.stream().anyMatch(s ->
+                    s.getStartDate() != null && s.getEndDate() != null
+                            && !s.getStartDate().isAfter(today)
+                            && !s.getEndDate().isBefore(today));
+            if (!hasOngoing) {
+                addScheduleSlot(tour, usedDates, toInsert, today, durationDays, maxCap, Math.min(maxCap - 4, 24));
+            }
+
+            // 2. Đợt sát ngày bị HỦY DO KHÔNG ĐỦ KHÁCH (< 10 khách & < minLeadDays)
+            boolean hasCancelledLowPax = existing.stream().anyMatch(s ->
+                    s.getStartDate() != null && s.getStartDate().isAfter(today)
+                            && ChronoUnit.DAYS.between(today, s.getStartDate()) < minLeadDays
+                            && (s.getBookedCount() == null || s.getBookedCount() < 10));
+            if (!hasCancelledLowPax && minLeadDays >= 2) {
+                LocalDate lowPaxDate = findFreeDateInRange(
+                        usedDates,
+                        today.plusDays(Math.max(1, minLeadDays - 2)),
+                        today.plusDays(1),
+                        today.plusDays(minLeadDays - 1)
+                );
+                if (lowPaxDate != null) {
+                    addScheduleSlot(tour, usedDates, toInsert, lowPaxDate, durationDays, maxCap, 5);
+                }
+            }
+
+            // 3. Đợt sát ngày ĐÃ ĐÓNG CỔNG Cut-off / hết hạn Visa (>= 10 khách & < minLeadDays)
+            boolean hasCutoffClosed = existing.stream().anyMatch(s ->
+                    s.getStartDate() != null && s.getStartDate().isAfter(today)
+                            && ChronoUnit.DAYS.between(today, s.getStartDate()) < minLeadDays
+                            && s.getBookedCount() != null && s.getBookedCount() >= 10);
+            if (!hasCutoffClosed && minLeadDays >= 2) {
+                LocalDate cutoffDate = findFreeDateInRange(
+                        usedDates,
+                        today.plusDays(minLeadDays - 1),
+                        today.plusDays(1),
+                        today.plusDays(minLeadDays - 1)
+                );
+                if (cutoffDate != null) {
+                    addScheduleSlot(tour, usedDates, toInsert, cutoffDate, durationDays, maxCap, 18);
+                }
+            }
+
+            // 4. Đợt đúng HẠN CHÓT ĐẶT VÉ HÔM NAY (daysRemaining == minLeadDays, đã đủ khách)
+            LocalDate deadlineTodayDate = today.plusDays(minLeadDays);
+            if (!deadlineTodayDate.isAfter(febEnd)) {
+                addScheduleSlot(tour, usedDates, toInsert, deadlineTodayDate, durationDays, maxCap, 14);
+            }
+
+            // 5. Các đợt mở bán & full/sắp hết chỗ rải đều từ T1/2027 đến hết 28/02/2027
+            LocalDate minBookable = today.plusDays(minLeadDays + 1);
+            List<ScheduleTemplate> calendarTemplates = List.of(
+                    // Full slot đầu tháng 1
+                    new ScheduleTemplate(maxDate(minBookable.plusDays(1), LocalDate.of(2027, 1, 7).plusDays(stagger)), maxCap),
+                    // Sắp hết chỗ — chỉ còn 2 chỗ (test đặt quá chỗ vs vừa đủ chỗ)
+                    new ScheduleTemplate(maxDate(minBookable.plusDays(3), LocalDate.of(2027, 1, 11).plusDays(stagger)), maxCap - 2),
+                    // Đang gom khách — thiếu 3 khách để đủ đoàn 10
+                    new ScheduleTemplate(maxDate(minBookable.plusDays(5), LocalDate.of(2027, 1, 17).plusDays(stagger)), 7),
+                    // Vừa đủ điều kiện khởi hành (đúng 10 khách)
+                    new ScheduleTemplate(maxDate(minBookable.plusDays(8), LocalDate.of(2027, 1, 22).plusDays(stagger)), 10),
+                    // Sắp hết chỗ — còn 4 chỗ cuối
+                    new ScheduleTemplate(maxDate(minBookable.plusDays(11), LocalDate.of(2027, 1, 28).plusDays(stagger)), maxCap - 4),
+                    // Đủ khách khởi hành — rộng chỗ đầu tháng 2
+                    new ScheduleTemplate(maxDate(minBookable.plusDays(14), LocalDate.of(2027, 2, 3).plusDays(stagger)), 16),
+                    // Chỉ còn đúng 1 chỗ cuối trước Tết (test khách lẻ + phụ thu phòng đơn)
+                    new ScheduleTemplate(maxDate(minBookable.plusDays(17), LocalDate.of(2027, 2, 9).plusDays(stagger)), maxCap - 1),
+                    // Thiếu đúng 1 khách để đủ đoàn 10 (đặt 1 khách lên 10/10)
+                    new ScheduleTemplate(maxDate(minBookable.plusDays(20), LocalDate.of(2027, 2, 13).plusDays(stagger)), 9),
+                    // Full slot cao điểm Mùng 1 Tết Nguyên Đán 2027
+                    new ScheduleTemplate(LocalDate.of(2027, 2, 17), maxCap),
+                    // Du xuân Tết Nguyên Đán 2027 — đã đủ đoàn, còn nhiều chỗ
+                    new ScheduleTemplate(LocalDate.of(2027, 2, 20).plusDays(Math.min(stagger, 1)), 22),
+                    // Đợt mới mở bán cuối tháng 2/2027 — còn rất nhiều chỗ
+                    new ScheduleTemplate(minDate(LocalDate.of(2027, 2, 25).plusDays(stagger), febEnd), 3)
+            );
+
+            for (ScheduleTemplate tpl : calendarTemplates) {
+                LocalDate freeDate = findFreeDateInRange(usedDates, tpl.preferredDate(), minBookable, febEnd);
+                if (freeDate != null) {
+                    addScheduleSlot(tour, usedDates, toInsert, freeDate, durationDays, maxCap, tpl.bookedCount());
+                }
+            }
+
+            if (!toInsert.isEmpty()) {
+                tourScheduleRepository.saveAll(toInsert);
+                totalInserted += toInsert.size();
+                if (tour.getRemainingSeats() == null || tour.getRemainingSeats() < 15) {
+                    tour.setRemainingSeats(maxCap);
+                    tourRepository.save(tour);
+                }
+            }
+        }
+
+        if (totalInserted > 0) {
+            log.info("Đã tự động khởi tạo thêm {} đợt khởi hành đa kịch bản đến hết tháng 02/2027.", totalInserted);
+        }
+    }
+
+    private int resolveDefaultCapacity(Tour tour, List<TourSchedule> existing) {
+        for (int i = existing.size() - 1; i >= 0; i--) {
+            Integer cap = existing.get(i).getMaxParticipants();
+            if (cap != null && cap >= 15) {
+                return cap;
+            }
+        }
+        return tour.getCategory() == TourCategory.NUOC_NGOAI ? 35 : 40;
+    }
+
+    private int resolveMinLeadDays(Tour tour) {
+        if (tour.getVisaTemplate() != null) {
+            int proc = tour.getVisaTemplate().getProcessingDays() != null ? tour.getVisaTemplate().getProcessingDays() : 10;
+            int buf = tour.getVisaTemplate().getBufferDays() != null ? tour.getVisaTemplate().getBufferDays() : 3;
+            return proc + buf;
+        }
+        return tour.getCategory() == TourCategory.NUOC_NGOAI ? 7 : 3;
+    }
+
+    private LocalDate findFreeDateInRange(Set<LocalDate> usedDates, LocalDate preferred, LocalDate minDate, LocalDate maxDate) {
+        if (minDate.isAfter(maxDate)) {
+            return null;
+        }
+        LocalDate start = preferred.isBefore(minDate) ? minDate : (preferred.isAfter(maxDate) ? maxDate : preferred);
+        for (LocalDate d = start; !d.isAfter(maxDate); d = d.plusDays(1)) {
+            if (!usedDates.contains(d)) {
+                return d;
+            }
+        }
+        for (LocalDate d = start.minusDays(1); !d.isBefore(minDate); d = d.minusDays(1)) {
+            if (!usedDates.contains(d)) {
+                return d;
+            }
+        }
+        return null;
+    }
+
+    private LocalDate maxDate(LocalDate a, LocalDate b) {
+        return a.isAfter(b) ? a : b;
+    }
+
+    private LocalDate minDate(LocalDate a, LocalDate b) {
+        return a.isBefore(b) ? a : b;
+    }
+
+    private void addScheduleSlot(
+            Tour tour,
+            Set<LocalDate> usedDates,
+            List<TourSchedule> target,
+            LocalDate startDate,
+            int durationDays,
+            int maxCap,
+            int bookedCount
+    ) {
+        if (startDate == null || usedDates.contains(startDate)) {
+            return;
+        }
+        int safeBooked = Math.max(0, Math.min(maxCap, bookedCount));
+        LocalDate endDate = startDate.plusDays(Math.max(0, durationDays - 1));
+        target.add(TourSchedule.builder()
+                .tour(tour)
+                .startDate(startDate)
+                .endDate(endDate)
+                .maxParticipants(maxCap)
+                .bookedCount(safeBooked)
+                .status(TourScheduleStatus.OPEN)
+                .build());
+        usedDates.add(startDate);
+    }
+
+    private record ScheduleTemplate(LocalDate preferredDate, int bookedCount) {}
 
     private record DocSeed(String name, String desc, boolean mandatory) {}
 

@@ -1733,11 +1733,31 @@ export const TourDetailPage: React.FC = () => {
                       onChange={(e) => setSelectedScheduleId(Number(e.target.value))}
                       className="w-full rounded-xl border border-[#CBD5E1] bg-white p-2.5 text-xs font-bold text-[#0F172A] focus:outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-400 shadow-inner cursor-pointer"
                     >
-                      {schedulesWithDynamicSeats.map((sch) => (
-                        <option key={sch.id} value={sch.id} className="bg-white text-[#0F172A]">
-                          {sch.startDate} - {sch.endDate} ({sch.bookedCount}/{sch.maxParticipants} chỗ){sch.note ? ` - ${sch.note}` : ''}
-                        </option>
-                      ))}
+                      {schedulesWithDynamicSeats.map((sch) => {
+                        const statusLabel = (() => {
+                          if (sch.status === 'CANCELLED_NOT_ENOUGH_PARTICIPANTS') {
+                            return 'Hủy - Thiếu khách (<10)';
+                          }
+                          if (sch.status === 'CLOSED_BOOKING') {
+                            return sch.seats <= 0 ? 'Hết chỗ (Full)' : 'Đã đóng cổng';
+                          }
+                          if (sch.seats <= 4) {
+                            return `Chỉ còn ${sch.seats} chỗ`;
+                          }
+                          if (sch.bookedCount < sch.minParticipants) {
+                            return `Đang gom khách (cần +${sch.minParticipants - sch.bookedCount})`;
+                          }
+                          if (sch.daysRemaining - sch.minLeadDays <= 0) {
+                            return 'Hạn chót đặt hôm nay';
+                          }
+                          return 'Đủ khách • Đang mở bán';
+                        })();
+                        return (
+                          <option key={sch.id} value={sch.id} className="bg-white text-[#0F172A]">
+                            {sch.startDate} - {sch.endDate} ({sch.bookedCount}/{sch.maxParticipants} chỗ) • {statusLabel}
+                          </option>
+                        );
+                      })}
                     </select>
                   )}
 
