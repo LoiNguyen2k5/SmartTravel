@@ -93,21 +93,21 @@ public class PaymentController {
 
 
     @PostMapping(value = {"/sepay-webhook", "/webhook"})
-
     @Operation(summary = "Webhook tiếp nhận thông báo biến động số dư chuyển khoản thực tế (SePay / VietQR)")
-
-    public ResponseEntity<Map<String, Object>> sepayWebhook(@RequestBody Map<String, Object> webhookData) {
-
+    public ResponseEntity<Map<String, Object>> sepayWebhook(
+            @RequestBody Map<String, Object> webhookData,
+            @RequestHeader(value = "Authorization", required = false) String authHeader
+    ) {
+        if (authHeader != null && !authHeader.isBlank() && !webhookData.containsKey("_authHeader")) {
+            Map<String, Object> enriched = new HashMap<>(webhookData);
+            enriched.put("_authHeader", authHeader);
+            webhookData = enriched;
+        }
         boolean processed = paymentService.processSepayWebhook(webhookData);
-
         Map<String, Object> response = new HashMap<>();
-
         response.put("success", processed);
-
         response.put("message", processed ? "Xử lý giao dịch thành công" : "Không tìm thấy mã đơn hàng hợp lệ");
-
         return ResponseEntity.ok(response);
-
     }
 
 
@@ -127,29 +127,25 @@ public class PaymentController {
 
 
     @PostMapping("/mark-paid/{bookingCode}")
-
-    @Operation(summary = "Xác nhận đơn hàng đã thanh toán thành công (Test / Fallback)")
-
-    public ResponseEntity<ApiResponse<Boolean>> markPaid(@PathVariable String bookingCode) {
-
-        boolean ok = paymentService.markBookingAsPaid(bookingCode);
-
+    @Operation(summary = "Xác nhận đơn hàng đã thanh toán thành công (Chế độ Sandbox kiểm thử)")
+    public ResponseEntity<ApiResponse<Boolean>> markPaid(
+            @PathVariable String bookingCode,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        String actorEmail = userDetails != null ? userDetails.getUsername() : null;
+        boolean ok = paymentService.markBookingAsPaid(bookingCode, actorEmail);
         return ResponseEntity.ok(ApiResponse.success("Cập nhật thành công", ok));
-
     }
 
-
-
     @PostMapping("/{bookingCode}/pay-remaining")
-
     @Operation(summary = "Thanh toán nốt 70% số tiền còn lại và tất toán đơn hàng")
-
-    public ResponseEntity<ApiResponse<Boolean>> payRemainingAmount(@PathVariable String bookingCode) {
-
-        boolean ok = paymentService.payRemainingAmount(bookingCode);
-
+    public ResponseEntity<ApiResponse<Boolean>> payRemainingAmount(
+            @PathVariable String bookingCode,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        String actorEmail = userDetails != null ? userDetails.getUsername() : null;
+        boolean ok = paymentService.payRemainingAmount(bookingCode, actorEmail);
         return ResponseEntity.ok(ApiResponse.success("Tất toán 70% còn lại thành công", ok));
-
     }
 
 
@@ -186,8 +182,10 @@ public class PaymentController {
     @Operation(summary = "Gửi lại Hóa đơn điện tử PDF qua email cho khách hàng")
     public ResponseEntity<ApiResponse<String>> resendInvoiceEmail(
             @PathVariable String bookingCode,
-            @RequestParam(required = false) String email) {
-        String msg = paymentService.resendInvoiceEmail(bookingCode, email);
+            @RequestParam(required = false) String email,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        String actorEmail = userDetails != null ? userDetails.getUsername() : null;
+        String msg = paymentService.resendInvoiceEmail(bookingCode, email, actorEmail);
         return ResponseEntity.ok(ApiResponse.success(msg, msg));
     }
 

@@ -43,8 +43,10 @@ public class BookingResponse {
     private String contactEmail;
     private String contactPhone;
     private Boolean singleRoomSurcharge;
+    private Integer singleRoomCount;
     private BigDecimal singleRoomSurchargeAmount;
     private String roomAllocation;
+    private LocalDateTime holdExpiresAt;
     private Long vendorId;
     private String vendorName;
     private String qrCodeUrl;

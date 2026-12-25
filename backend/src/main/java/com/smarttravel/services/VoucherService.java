@@ -17,4 +17,5 @@ public interface VoucherService {
     void deleteVoucher(Long id);
     Map<String, Object> validateAndCalculateVoucher(String code, BigDecimal originalTotal);
     void incrementUsedCount(String code);
+    default void decrementUsedCount(String code) {}
 }

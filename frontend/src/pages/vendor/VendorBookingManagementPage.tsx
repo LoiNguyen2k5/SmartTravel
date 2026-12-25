@@ -17,6 +17,7 @@ import { bookingService } from '../../services/bookingService';
 import { tourService } from '../../services/tourService';
 import { Booking } from '../../types/booking';
 import { Tour } from '../../types/tour';
+import { useRefetchOnFocus } from '../../hooks/useRefetchOnFocus';
 
 export const VendorBookingManagementPage: React.FC = () => {
   const [bookings, setBookings] = useState<Booking[]>([]);
@@ -61,6 +62,10 @@ export const VendorBookingManagementPage: React.FC = () => {
   useEffect(() => {
     fetchBookings();
   }, []);
+
+  useRefetchOnFocus(() => {
+    void fetchBookings();
+  }, 3000);
 
   const fetchBookings = async () => {
     setLoading(true);

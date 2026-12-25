@@ -20,6 +20,7 @@ import useAuth from '../hooks/useAuth';
 import { vendorApplicationService } from '../services/vendorApplicationService';
 import { contactService } from '../services/contactService';
 import { PortalNotificationBell } from '../components/common/PortalNotificationBell';
+import { useRefetchOnFocus } from '../hooks/useRefetchOnFocus';
 
 export const AdminLayout: React.FC = () => {
   const { logout, user } = useAuth();
@@ -41,23 +42,24 @@ export const AdminLayout: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  React.useEffect(() => {
-    const loadPending = async () => {
-      try {
-        const [vendorRes, contactRes] = await Promise.allSettled([
-          vendorApplicationService.getAllApplications('PENDING_REVIEW'),
-          contactService.getAdminMessages(),
-        ]);
-        if (vendorRes.status === 'fulfilled' && vendorRes.value?.data) {
-          setPendingVendorCount(vendorRes.value.data.length);
-        }
-        if (contactRes.status === 'fulfilled' && Array.isArray(contactRes.value?.data)) {
-          setPendingContactCount(contactRes.value.data.filter((c) => c.status === 'NEW').length);
-        }
-      } catch {
-        // Ignore
+  const loadPending = React.useCallback(async () => {
+    try {
+      const [vendorRes, contactRes] = await Promise.allSettled([
+        vendorApplicationService.getAllApplications('PENDING_REVIEW'),
+        contactService.getAdminMessages(),
+      ]);
+      if (vendorRes.status === 'fulfilled' && vendorRes.value?.data) {
+        setPendingVendorCount(vendorRes.value.data.length);
       }
-    };
+      if (contactRes.status === 'fulfilled' && Array.isArray(contactRes.value?.data)) {
+        setPendingContactCount(contactRes.value.data.filter((c) => c.status === 'NEW').length);
+      }
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  React.useEffect(() => {
     loadPending();
     window.addEventListener('smarttravel_vendor_apps_updated', loadPending);
     window.addEventListener('smarttravel_admin_alerts_updated', loadPending);
@@ -65,7 +67,11 @@ export const AdminLayout: React.FC = () => {
       window.removeEventListener('smarttravel_vendor_apps_updated', loadPending);
       window.removeEventListener('smarttravel_admin_alerts_updated', loadPending);
     };
-  }, []);
+  }, [loadPending]);
+
+  useRefetchOnFocus(() => {
+    void loadPending();
+  }, 3000);
 
   const navItems = [
     { label: 'Tổng quan (Dashboard)', path: '/admin', icon: LayoutDashboard },

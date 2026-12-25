@@ -308,10 +308,10 @@ export const MOCK_TOURS: Tour[] = [
     durationDays: 3,
     durationNights: 2,
     departureLocation: 'TP.Hồ Chí Minh',
-    thumbnailUrl: '/images/tours/tour-5-mien-tay-6-tinh/Tour-Du-Lịch-Mỹ-Tho-Bến-Tre-Cần-Thơ-Cà-Mau-Đất-Mũi.jpg',
+    thumbnailUrl: '/images/tours/tour-5-mien-tay-6-tinh/tour-mien-tay-6-tinh.jpg',
     gallery: [
-      '/images/tours/tour-5-mien-tay-6-tinh/Tour-Du-Lịch-Mỹ-Tho-Bến-Tre-Cần-Thơ-Cà-Mau-Đất-Mũi.jpg',
-      '/images/tours/tour-5-mien-tay-6-tinh/Tham-quan-chợ-nổi-cái-răng.jpg',
+      '/images/tours/tour-5-mien-tay-6-tinh/tour-mien-tay-6-tinh.jpg',
+      '/images/tours/tour-5-mien-tay-6-tinh/cho-noi-cai-rang.jpg',
       '/images/tours/tour-5-mien-tay-6-tinh/mien-tay-song-nuoc-01.jpg',
       '/images/tours/tour-5-mien-tay-6-tinh/images.jpg',
     ],

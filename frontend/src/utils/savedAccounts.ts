@@ -4,12 +4,17 @@ export interface SavedAccount {
 }
 
 const STORAGE_KEY = 'smart_travel_saved_accounts';
+const DEMO_EMAILS = new Set([
+  'admin@smarttravel.com',
+  'vendor@smarttravel.com',
+  'user@smarttravel.com',
+]);
 
 export const getSavedAccounts = (): SavedAccount[] => {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      // Dữ liệu mẫu ban đầu khớp với seed_data.sql và nút test nhanh trên trang Login
+      // Tài khoản mẫu phục vụ kiểm thử nhanh
       return [
         { email: 'admin@smarttravel.com', password: '12345678' },
         { email: 'vendor@smarttravel.com', password: '12345678' },
@@ -17,28 +22,30 @@ export const getSavedAccounts = (): SavedAccount[] => {
       ];
     }
     const parsed: SavedAccount[] = JSON.parse(raw);
-    return parsed.map((acc) => ({
-      ...acc,
-      password:
-        acc.password === 'password123' ||
-        (acc.password === '123456' && acc.email.endsWith('@smarttravel.com'))
-          ? '12345678'
-          : acc.password,
-    }));
+    return parsed.map((acc) => {
+      const lower = (acc.email || '').toLowerCase();
+      if (DEMO_EMAILS.has(lower)) {
+        return { email: acc.email, password: '12345678' };
+      }
+      // P2-03: Không lưu/đọc mật khẩu plaintext của tài khoản người dùng thật trong localStorage
+      return { email: acc.email, password: '' };
+    });
   } catch (e) {
     return [];
   }
 };
 
-export const saveAccount = (email: string, password: string) => {
-  if (!email || !password) return;
+export const saveAccount = (email: string, _password: string) => {
+  if (!email) return;
   try {
     const accounts = getSavedAccounts();
-    const existingIndex = accounts.findIndex((acc) => acc.email.toLowerCase() === email.toLowerCase());
+    const lower = email.toLowerCase();
+    const storedPassword = DEMO_EMAILS.has(lower) ? '12345678' : '';
+    const existingIndex = accounts.findIndex((acc) => acc.email.toLowerCase() === lower);
     if (existingIndex >= 0) {
-      accounts[existingIndex].password = password;
+      accounts[existingIndex].password = storedPassword;
     } else {
-      accounts.unshift({ email, password });
+      accounts.unshift({ email, password: storedPassword });
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(accounts));
   } catch (e) {

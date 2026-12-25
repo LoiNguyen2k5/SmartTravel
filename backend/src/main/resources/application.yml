@@ -83,6 +83,11 @@ app:
   sepay:
     # Cấu hình qua env SEPAY_API_TOKEN (Render) hoặc application-local.yml (Local)
     api-token: ${SEPAY_API_TOKEN:}
+    webhook-secret: ${SEPAY_WEBHOOK_SECRET:}
+
+  payment:
+    # Công tắc bật/tắt chế độ xác nhận thanh toán Sandbox/Demo (tắt = false khi chạy thương mại thật)
+    sandbox-enabled: ${PAYMENT_SANDBOX_ENABLED:true}
 
   brevo:
     # Gửi email qua HTTPS 443 trên Render Free (vì Render Free chặn cổng SMTP 25/465/587)

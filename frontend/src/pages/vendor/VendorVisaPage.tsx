@@ -15,6 +15,7 @@ import {
   VisaTemplateRequest,
 } from "../../types/visa";
 import { VisaDocumentReviewModal } from "../../components/visa/VisaDocumentReviewModal";
+import { useRefetchOnFocus } from "../../hooks/useRefetchOnFocus";
 
 const fmtCurrency = (n: number) =>
   new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" }).format(n || 0);
@@ -77,6 +78,10 @@ export const VendorVisaPage: React.FC = () => {
       setLoadingApps(false);
     }
   }, []);
+
+  useRefetchOnFocus(() => {
+    void fetchApplications();
+  }, 3000);
 
   const fetchTemplates = useCallback(async () => {
     try {

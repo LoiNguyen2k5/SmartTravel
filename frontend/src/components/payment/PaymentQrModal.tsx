@@ -53,6 +53,7 @@ export const PaymentQrModal: React.FC<PaymentQrModalProps> = ({
   const [copiedAmount, setCopiedAmount] = useState(false);
   const [copiedContent, setCopiedContent] = useState(false);
   const [paymentSuccessToast, setPaymentSuccessToast] = useState(false);
+  const [paymentErrorMsg, setPaymentErrorMsg] = useState('');
   const pollingRef = useRef<any>(null);
 
   // Visa / MasterCard form states
@@ -65,11 +66,29 @@ export const PaymentQrModal: React.FC<PaymentQrModalProps> = ({
   const [otpCode, setOtpCode] = useState('');
   const [generatedOtp, setGeneratedOtp] = useState('682941');
 
+  const computeInitialRemainingSeconds = () => {
+    if (isRemainingPayment) return 180;
+    if (booking?.holdExpiresAt) {
+      const expMs = new Date(booking.holdExpiresAt).getTime();
+      if (!Number.isNaN(expMs)) {
+        return Math.max(0, Math.floor((expMs - Date.now()) / 1000));
+      }
+    }
+    if (booking?.createdAt) {
+      const createdMs = new Date(booking.createdAt).getTime();
+      if (!Number.isNaN(createdMs)) {
+        return Math.max(0, 180 - Math.floor((Date.now() - createdMs) / 1000));
+      }
+    }
+    return 180;
+  };
+
   useEffect(() => {
     if (!isOpen) {
       setTimeLeft(180);
       setQrGatewayTab(initialTab);
       setPaymentSuccessToast(false);
+      setPaymentErrorMsg('');
       setCardError('');
       setOtpStep(false);
       setOtpCode('');
@@ -77,6 +96,8 @@ export const PaymentQrModal: React.FC<PaymentQrModalProps> = ({
       return;
     }
 
+    setTimeLeft(computeInitialRemainingSeconds());
+    setPaymentErrorMsg('');
     setQrGatewayTab(initialTab);
     setCardError('');
     setOtpStep(false);
@@ -93,10 +114,14 @@ export const PaymentQrModal: React.FC<PaymentQrModalProps> = ({
     }
 
     const timer = setInterval(() => {
-      setTimeLeft((prev) => (prev > 0 ? prev - 1 : 0));
+      if (!isRemainingPayment && (booking?.holdExpiresAt || booking?.createdAt)) {
+        setTimeLeft(computeInitialRemainingSeconds());
+      } else {
+        setTimeLeft((prev) => (prev > 0 ? prev - 1 : 0));
+      }
     }, 1000);
     return () => clearInterval(timer);
-  }, [isOpen, initialTab, booking?.contactName]);
+  }, [isOpen, initialTab, booking?.contactName, booking?.holdExpiresAt, booking?.createdAt, isRemainingPayment]);
 
   useEffect(() => {
     if (!isOpen || !booking || paymentSuccessToast) return;
@@ -211,11 +236,14 @@ export const PaymentQrModal: React.FC<PaymentQrModalProps> = ({
       } else {
         await paymentService.markBookingPaid(booking.bookingCode);
       }
+      setPaymentErrorMsg('');
       handleAutoPaymentSuccess();
-    } catch (e) {
+    } catch (e: any) {
       console.error('Simulate webhook error:', e);
-      // Fallback: still complete locally
-      handleAutoPaymentSuccess();
+      // P0-04: Hiển thị thông báo lỗi thật từ máy chủ thay vì báo thanh toán thành công ảo
+      const serverMsg = e?.message || e?.response?.data?.message || 'Không thể xác nhận thanh toán lúc này (đơn có thể đã hết hạn giữ chỗ 3 phút hoặc đã bị hủy).';
+      setPaymentErrorMsg(serverMsg);
+      setCardError(serverMsg);
     } finally {
       setIsProcessing(false);
     }
@@ -764,18 +792,24 @@ export const PaymentQrModal: React.FC<PaymentQrModalProps> = ({
                     <strong className="text-[#0B3B49]">{transferContent}</strong>, hệ thống sẽ{' '}
                     <strong>tự động nhận diện và chuyển sang màn hình thành công</strong> tức thì.
                   </p>
+                  {paymentErrorMsg && (
+                    <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold">
+                      ⚠️ {paymentErrorMsg}
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E6E1DA] text-[11px]">
                     <div className="flex items-center gap-1.5 text-[#526071]">
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-700" />
-                      <span>Đang chờ tín hiệu biến động số dư...</span>
+                      <span>{timeLeft > 0 ? 'Đang chờ tín hiệu biến động số dư...' : 'Đã hết hạn giữ chỗ 3 phút'}</span>
                     </div>
                     <button
                       type="button"
+                      disabled={isProcessing || (!isRemainingPayment && timeLeft === 0)}
                       onClick={handleSimulateBankWebhook}
-                      className="text-[11px] text-emerald-700 hover:text-emerald-700 underline font-semibold transition flex items-center gap-1 cursor-pointer"
+                      className="text-[11px] text-emerald-700 hover:text-emerald-800 disabled:opacity-40 disabled:cursor-not-allowed underline font-semibold transition flex items-center gap-1 cursor-pointer"
                     >
                       <Zap className="h-3 w-3" />
-                      <span>Kích hoạt nhận diện ngay</span>
+                      <span>Kích hoạt nhận diện ngay (Sandbox)</span>
                     </button>
                   </div>
                 </div>

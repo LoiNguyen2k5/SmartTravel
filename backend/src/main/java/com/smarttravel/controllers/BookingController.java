@@ -126,8 +126,10 @@ public class BookingController {
     @Operation(summary = "Gửi lại Vé điện tử E-Ticket qua email")
     public ResponseEntity<ApiResponse<String>> resendETicket(
             @PathVariable String bookingCode,
-            @RequestParam(required = false) String email) {
-        String msg = bookingService.resendETicket(bookingCode, email);
+            @RequestParam(required = false) String email,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        String actorEmail = userDetails != null ? userDetails.getUsername() : null;
+        String msg = bookingService.resendETicket(bookingCode, email, actorEmail);
         return ResponseEntity.ok(ApiResponse.success(msg, msg));
     }
 }

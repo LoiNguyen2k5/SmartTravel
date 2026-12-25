@@ -50,8 +50,12 @@ public class TourController {
 
     @GetMapping("/{id}")
     @Operation(summary = "Xem chi tiết Tour theo ID")
-    public ResponseEntity<ApiResponse<TourResponse>> getTourById(@PathVariable Long id) {
-        TourResponse tour = tourService.getTourById(id);
+    public ResponseEntity<ApiResponse<TourResponse>> getTourById(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        String viewerEmail = userDetails != null ? userDetails.getUsername() : null;
+        TourResponse tour = tourService.getTourById(id, viewerEmail);
         return ResponseEntity.ok(ApiResponse.success(tour));
     }
 

@@ -272,8 +272,16 @@ export const VisaDocumentReviewModal: React.FC<Props> = ({
                       <div className="flex gap-2.5 justify-end">
                         <button
                           type="button"
-                          onClick={() => handleDocumentAction(doc.id, 'REJECTED')}
-                          className="flex items-center gap-1.5 px-4 py-2 bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-300 rounded-xl font-bold text-xs transition-colors cursor-pointer"
+                          disabled={!feedback.trim()}
+                          onClick={() => {
+                            if (!feedback.trim()) {
+                              alert('Vui lòng nhập ghi chú lý do yêu cầu khách chụp/tải lại giấy tờ.');
+                              return;
+                            }
+                            handleDocumentAction(doc.id, 'REJECTED');
+                          }}
+                          title={!feedback.trim() ? 'Vui lòng nhập lý do trước khi từ chối' : 'Yêu cầu khách tải lại giấy tờ'}
+                          className="flex items-center gap-1.5 px-4 py-2 bg-rose-50 text-rose-700 hover:bg-rose-100 disabled:opacity-45 disabled:cursor-not-allowed border border-rose-300 rounded-xl font-bold text-xs transition-colors cursor-pointer"
                         >
                           <XCircle size={15} /> Yêu cầu khách tải lại
                         </button>
@@ -295,6 +303,38 @@ export const VisaDocumentReviewModal: React.FC<Props> = ({
                   )}
                 </div>
               ))
+            )}
+
+            {/* P2-02: Nhật ký kiểm toán tiến độ hồ sơ (Audit Trail - statusLogs) */}
+            {application.statusLogs && application.statusLogs.length > 0 && (
+              <div className="bg-white rounded-xl border border-[#E6E1DA] shadow-sm p-4 space-y-2.5 mt-4">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#0B3B49]">
+                  Nhật ký kiểm toán hồ sơ (Audit Trail — {application.statusLogs.length})
+                </h4>
+                <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                  {application.statusLogs.map((logItem) => (
+                    <div
+                      key={logItem.id}
+                      className="text-[11px] bg-[#FAF8F5] border border-[#E6E1DA] rounded-lg px-3 py-2 flex flex-col gap-0.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-[#0B3B49]">
+                          {logItem.fromStatus ? `${logItem.fromStatus} → ${logItem.toStatus}` : logItem.toStatus}
+                        </span>
+                        <span className="text-[10px] text-slate-500">
+                          {logItem.createdAt ? new Date(logItem.createdAt).toLocaleString('vi-VN') : ''}
+                        </span>
+                      </div>
+                      {logItem.note && <p className="text-slate-700 leading-relaxed">{logItem.note}</p>}
+                      {logItem.actorEmail && (
+                        <span className="text-[10px] text-slate-500">
+                          Thực hiện: {logItem.actorEmail} {logItem.actorRole ? `(${logItem.actorRole})` : ''}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
             )}
           </div>
 

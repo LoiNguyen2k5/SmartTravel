@@ -204,6 +204,11 @@ export const EditTourPage: React.FC = () => {
     if (aiData.description) setDescription(aiData.description);
     if (aiData.suggestedPrice) setPrice(aiData.suggestedPrice);
     if (aiData.suggestedChildPrice) setChildPrice(aiData.suggestedChildPrice);
+    // P1-08: Áp dụng đủ toàn bộ 9 trường AI sinh ra
+    if (aiData.includedServices) setIncludedServices(aiData.includedServices);
+    if (aiData.excludedServices) setExcludedServices(aiData.excludedServices);
+    if (aiData.cancellationPolicy) setCancellationPolicy(aiData.cancellationPolicy);
+    if (aiData.itineraryDetails) setItineraryDetails(aiData.itineraryDetails);
   };
 
   if (loading) {

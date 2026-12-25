@@ -23,6 +23,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { adminService } from '../../services/adminService';
+import { useRefetchOnFocus } from '../../hooks/useRefetchOnFocus';
 import { AdminStats } from '../../types/admin';
 import { formatCurrency, formatDate } from '../../utils/formatters';
 import { Link } from 'react-router-dom';
@@ -87,16 +88,22 @@ export const DashboardPage: React.FC = () => {
 
   useEffect(() => {
     fetchStats();
-    // Lắng nghe storage event để sync khi TransactionSettlementPage cập nhật
     const onStorage = () => forceUpdate(n => n + 1);
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, []);
 
-  // ── Tính toán tài chính từ stats ────────────────────────────────────────────
+  useRefetchOnFocus(() => {
+    void fetchStats();
+  }, 3000);
+
+  // ── Tính toán tài chính đồng bộ Single Source of Truth từ Backend (10% hoa hồng + 1.5% phí cổng = 88.5% thực nhận Vendor) ──
+  const commissionRate = stats?.defaultCommissionRate ?? PLATFORM_COMMISSION;
+  const gatewayFeeRate = stats?.defaultGatewayFeeRate ?? GATEWAY_FEE;
   const grossRevenue = stats?.totalGrossRevenue || 0;
-  const platformCommission = stats?.totalPlatformCommission || (grossRevenue * PLATFORM_COMMISSION);
-  const totalNetPayout = grossRevenue - platformCommission - (grossRevenue * GATEWAY_FEE);
+  const platformCommission = stats?.totalPlatformCommission ?? (grossRevenue * commissionRate);
+  const gatewayFeeTotal = stats?.totalGatewayFee ?? (grossRevenue * gatewayFeeRate);
+  const totalNetPayout = stats?.totalNetVendorPayout ?? Math.max(0, grossRevenue - platformCommission - gatewayFeeTotal);
   const successfulBookings = stats?.successfulBookings || 0;
   const aov = successfulBookings > 0 ? grossRevenue / successfulBookings : 0;
 
@@ -228,8 +235,8 @@ export const DashboardPage: React.FC = () => {
             <p className="text-[10px] text-[#526071] mb-1">Total Net Payout</p>
             <h3 className="text-xl font-black text-indigo-700">{formatCurrency(totalNetPayout)}</h3>
             <div className="text-[11px] text-[#526071] mt-1 space-y-0.5">
-              <div>Hoa hồng {PLATFORM_COMMISSION * 100}%: <span className="text-amber-500">−{formatCurrency(platformCommission)}</span></div>
-              <div>Phí GW {GATEWAY_FEE * 100}%: <span className="text-amber-500">−{formatCurrency(grossRevenue * GATEWAY_FEE)}</span></div>
+              <div>Hoa hồng {(commissionRate * 100).toFixed(0)}%: <span className="text-amber-500">−{formatCurrency(platformCommission)}</span></div>
+              <div>Phí GW {(gatewayFeeRate * 100).toFixed(1)}%: <span className="text-amber-500">−{formatCurrency(gatewayFeeTotal)}</span></div>
             </div>
             <div className="absolute -bottom-6 -right-6 h-24 w-24 rounded-full bg-indigo-50 opacity-60 pointer-events-none" />
           </div>
@@ -370,7 +377,7 @@ export const DashboardPage: React.FC = () => {
               {monthlyEntries.map(([month, amount]) => {
                 const numAmount = Number(amount) || 0;
                 const percent = Math.min(Math.round((numAmount / maxMonthlyRevenue) * 100), 100);
-                const netAmount = numAmount * (1 - PLATFORM_COMMISSION - GATEWAY_FEE);
+                const netAmount = numAmount * (1 - commissionRate - gatewayFeeRate);
                 return (
                   <div key={month} className="space-y-1.5">
                     <div className="flex justify-between text-xs font-semibold">

@@ -5,6 +5,7 @@ import { tourService } from '../../services/tourService';
 import { tourScheduleService } from '../../services/tourScheduleService';
 import { Tour, TourStatus } from '../../types/tour';
 import { AdminSentimentModal } from '../../components/admin/AdminSentimentModal';
+import { useRefetchOnFocus } from '../../hooks/useRefetchOnFocus';
 
 export const VendorTourListPage: React.FC = () => {
   const navigate = useNavigate();
@@ -28,10 +29,18 @@ export const VendorTourListPage: React.FC = () => {
   }, [searchParams]);
   const [sentimentTour, setSentimentTour] = useState<{ id?: number; title: string } | null>(null);
   const [showSentimentModal, setShowSentimentModal] = useState<boolean>(false);
+  const [, setScheduleTick] = useState(0);
 
   useEffect(() => {
     fetchMyTours();
+    const onSchedulesUpdated = () => setScheduleTick((n) => n + 1);
+    window.addEventListener('tour_schedules_updated', onSchedulesUpdated);
+    return () => window.removeEventListener('tour_schedules_updated', onSchedulesUpdated);
   }, []);
+
+  useRefetchOnFocus(() => {
+    void fetchMyTours();
+  }, 3000);
 
   const fetchMyTours = async () => {
     setLoading(true);
@@ -62,17 +71,20 @@ export const VendorTourListPage: React.FC = () => {
   const countPending = tours.filter((t) => t.status === TourStatus.PENDING_APPROVAL).length;
 
   const filteredTours = tours.filter((t) => {
+    const allSchedules = tourScheduleService.getSchedulesForTour(t.id);
     const hasUpcoming = tourScheduleService.hasUpcomingSchedule(t.id);
+    const hasOnlyPastSchedules = allSchedules.length > 0 && !hasUpcoming;
     const isRejected = t.status === TourStatus.REJECTED;
     const isPending = t.status === TourStatus.PENDING_APPROVAL;
     const isActiveApproved = t.status === TourStatus.ACTIVE || (t.status as any) === 'APPROVED';
 
+    // P1-07: Tour ACTIVE mới duyệt chưa có lịch nào vẫn nằm ở tab ACTIVE (kèm nhãn nhắc thêm lịch), không đẩy sang ARCHIVED
     const matchesLifecycle =
       lifecycleFilter === 'ALL' ||
-      (lifecycleFilter === 'ACTIVE' && isActiveApproved && hasUpcoming) ||
+      (lifecycleFilter === 'ACTIVE' && isActiveApproved && !hasOnlyPastSchedules) ||
       (lifecycleFilter === 'PENDING_APPROVAL' && isPending) ||
       (lifecycleFilter === 'REJECTED' && isRejected) ||
-      (lifecycleFilter === 'ARCHIVED' && isActiveApproved && !hasUpcoming);
+      (lifecycleFilter === 'ARCHIVED' && isActiveApproved && hasOnlyPastSchedules);
 
     const matchesCat = categoryFilter === 'ALL' || (t.category as any) === categoryFilter;
     const q = searchQuery.toLowerCase();
@@ -228,7 +240,10 @@ export const VendorTourListPage: React.FC = () => {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-2">
             {filteredTours.map((t) => {
+              const allSchedules = tourScheduleService.getSchedulesForTour(t.id);
               const hasUpcoming = tourScheduleService.hasUpcomingSchedule(t.id);
+              const hasNoSchedules = allSchedules.length === 0;
+              const isActiveApproved = t.status === TourStatus.ACTIVE || (t.status as any) === 'APPROVED';
               const nearestDate = tourScheduleService.getTourDepartureDateDisplay(t.id, t.category);
               const seats = tourScheduleService.getTourAvailableSeats(t.id);
 
@@ -251,7 +266,9 @@ export const VendorTourListPage: React.FC = () => {
                               ? 'bg-amber-500'
                               : hasUpcoming
                                 ? 'bg-emerald-600'
-                                : 'bg-slate-700'
+                                : hasNoSchedules && isActiveApproved
+                                  ? 'bg-amber-600'
+                                  : 'bg-slate-700'
                         }`}
                       >
                         {t.status === TourStatus.REJECTED
@@ -260,12 +277,27 @@ export const VendorTourListPage: React.FC = () => {
                             ? 'Chờ Duyệt'
                             : hasUpcoming
                               ? 'Đang Mở Bán'
-                              : 'Đã Kết Thúc'}
+                              : hasNoSchedules && isActiveApproved
+                                ? 'Chưa Có Lịch'
+                                : 'Đã Kết Thúc'}
                       </span>
                     </div>
 
                     <div className="p-4 space-y-2.5">
                       <h4 className="font-black text-slate-900 text-sm line-clamp-2 leading-snug">{t.title}</h4>
+                      {isActiveApproved && hasNoSchedules && (
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/vendor/schedules?tourId=${t.id}`)}
+                          className="w-full text-left rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 p-2.5 text-[11px] font-bold text-amber-800 flex items-center justify-between gap-2 transition cursor-pointer"
+                        >
+                          <span className="flex items-center gap-1.5">
+                            <CalendarDays className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                            Chưa có lịch khởi hành — Thêm lịch ngay
+                          </span>
+                          <span className="text-amber-700 shrink-0">→</span>
+                        </button>
+                      )}
                       {t.status === TourStatus.PENDING_APPROVAL && (
                         <div className="rounded-xl bg-amber-50 border border-amber-200 p-2.5 text-[11px] text-amber-800 flex items-start gap-1.5">
                           <Clock className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-600" />

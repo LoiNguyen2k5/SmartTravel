@@ -12,13 +12,16 @@ import com.smarttravel.exceptions.ResourceNotFoundException;
 import com.smarttravel.repositories.BookingRepository;
 import com.smarttravel.repositories.TourScheduleRepository;
 import com.smarttravel.repositories.UserRepository;
+import com.smarttravel.utils.BookingFinancialUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -85,16 +88,43 @@ public class TourScheduleLifecycleService {
         }
 
         int completedBookingsCount = 0;
+        int noShowBookingsCount = 0;
         for (Booking booking : targetBookings.values()) {
-            if (booking.getStatus() == BookingStatus.CHECKED_IN) {
+            BookingStatus bStatus = booking.getStatus();
+            if (bStatus == BookingStatus.CHECKED_IN) {
                 booking.setStatus(BookingStatus.COMPLETED);
                 bookingRepository.save(booking);
                 completedBookingsCount++;
+            } else if (bStatus == BookingStatus.PENDING) {
+                // P1-14: Tự hủy đơn PENDING chưa thanh toán còn sót khi đợt đã kết thúc
+                booking.setStatus(BookingStatus.CANCELLED);
+                booking.setPaidAmount(BigDecimal.ZERO);
+                booking.setRefundedAmount(BigDecimal.ZERO);
+                booking.setCancelledAt(LocalDateTime.now());
+                booking.setCancelledBy("SYSTEM");
+                booking.setCancellationReason("Tự động hủy đơn chưa thanh toán do đợt khởi hành đã kết thúc");
+                bookingRepository.save(booking);
+                PaymentServiceImpl.evictPaymentCache(booking.getBookingCode());
+            } else if (bStatus == BookingStatus.PAID || bStatus == BookingStatus.DEPOSITED || bStatus == BookingStatus.CONFIRMED) {
+                // P1-14: Khách đã thanh toán/cọc nhưng không Check-in khởi hành (No-show) -> giữ 100% doanh thu bỏ chuyến, không mở quyền Review
+                BigDecimal effectivePaid = BookingFinancialUtils.getEffectivePaidAmount(booking);
+                booking.setPaidAmount(effectivePaid);
+                if (booking.getRefundedAmount() == null) {
+                    booking.setRefundedAmount(BigDecimal.ZERO);
+                }
+                booking.setStatus(BookingStatus.CANCELLED);
+                booking.setCancelledAt(LocalDateTime.now());
+                booking.setCancelledBy("SYSTEM");
+                booking.setCancellationReason("Khách không đến điểm tập trung Check-in (No-show) khi đợt khởi hành đã kết thúc — Không hoàn phí theo quy định bỏ chuyến.");
+                bookingRepository.save(booking);
+                PaymentServiceImpl.evictPaymentCache(booking.getBookingCode());
+                noShowBookingsCount++;
             }
         }
 
         Map<String, Object> dto = toDto(savedSchedule);
         dto.put("completedBookingsCount", completedBookingsCount);
+        dto.put("noShowBookingsCount", noShowBookingsCount);
         return dto;
     }
 
@@ -132,8 +162,10 @@ public class TourScheduleLifecycleService {
         map.put("maxParticipants", s.getMaxParticipants());
         map.put("bookedCount", s.getBookedCount());
         map.put("status", s.getStatus() != null ? s.getStatus().name() : TourScheduleStatus.OPEN.name());
-        map.put("minParticipants", 10);
-        map.put("note", "Khởi hành định kỳ");
+        map.put("minParticipants", s.getMinParticipants() != null ? s.getMinParticipants() : 10);
+        map.put("maxSingleRooms", s.getMaxSingleRooms() != null ? s.getMaxSingleRooms() : 4);
+        map.put("bookedSingleRooms", s.getBookedSingleRooms() != null ? s.getBookedSingleRooms() : 0);
+        map.put("note", s.getNote() != null && !s.getNote().isBlank() ? s.getNote() : "Khởi hành định kỳ");
         return map;
     }
 }

@@ -5,6 +5,7 @@ import com.smarttravel.entities.Tour;
 import com.smarttravel.entities.TourSchedule;
 import com.smarttravel.enums.TourScheduleStatus;
 import com.smarttravel.exceptions.BadRequestException;
+import com.smarttravel.exceptions.ForbiddenException;
 import com.smarttravel.exceptions.ResourceNotFoundException;
 import com.smarttravel.repositories.TourRepository;
 import com.smarttravel.repositories.TourScheduleRepository;
@@ -56,10 +57,12 @@ public class TourScheduleController {
     @Operation(summary = "Thêm đợt khởi hành mới cho Tour (Vendor/Admin)")
     public ResponseEntity<ApiResponse<Map<String, Object>>> createSchedule(
             @PathVariable Long tourId,
-            @RequestBody Map<String, Object> body
+            @RequestBody Map<String, Object> body,
+            @AuthenticationPrincipal UserDetails userDetails
     ) {
         Tour tour = tourRepository.findById(tourId)
                 .orElseThrow(() -> new ResourceNotFoundException("Tour", "id", tourId));
+        assertTourOwnershipOrAdmin(tour, userDetails);
 
         String startStr = body.get("startDate") != null ? body.get("startDate").toString() : null;
         String endStr = body.get("endDate") != null ? body.get("endDate").toString() : null;
@@ -110,12 +113,33 @@ public class TourScheduleController {
             throw new BadRequestException("Số lượng khách tối đa phải lớn hơn hoặc bằng 1.");
         }
 
+        int minParticipants = body.get("minParticipants") != null
+                ? Integer.parseInt(body.get("minParticipants").toString())
+                : 10;
+        minParticipants = Math.max(1, Math.min(minParticipants, maxParticipants));
+
+        int maxSingleRooms = body.get("maxSingleRooms") != null
+                ? Integer.parseInt(body.get("maxSingleRooms").toString())
+                : 4;
+        maxSingleRooms = Math.max(0, Math.min(maxSingleRooms, maxParticipants));
+
+        String note = body.get("note") != null && !body.get("note").toString().isBlank()
+                ? body.get("note").toString().trim()
+                : "Khởi hành định kỳ";
+        if (note.length() > 255) {
+            note = note.substring(0, 255);
+        }
+
         TourSchedule schedule = TourSchedule.builder()
                 .tour(tour)
                 .startDate(startDate)
                 .endDate(endDate)
                 .maxParticipants(maxParticipants)
+                .minParticipants(minParticipants)
                 .bookedCount(0)
+                .maxSingleRooms(maxSingleRooms)
+                .bookedSingleRooms(0)
+                .note(note)
                 .status(TourScheduleStatus.OPEN)
                 .build();
 
@@ -138,25 +162,46 @@ public class TourScheduleController {
     @DeleteMapping("/{id}")
     @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN')")
     @Operation(summary = "Xóa đợt khởi hành (Vendor/Admin)")
-    public ResponseEntity<ApiResponse<Void>> deleteSchedule(@PathVariable Long id) {
-        if (!tourScheduleRepository.existsById(id)) {
-            throw new ResourceNotFoundException("TourSchedule", "id", id);
-        }
+    public ResponseEntity<ApiResponse<Void>> deleteSchedule(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        TourSchedule schedule = tourScheduleRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("TourSchedule", "id", id));
+        assertTourOwnershipOrAdmin(schedule.getTour(), userDetails);
         tourScheduleRepository.deleteById(id);
         return ResponseEntity.ok(ApiResponse.success("Xóa lịch khởi hành thành công", null));
     }
 
     @PatchMapping("/{id}/book")
-    @Operation(summary = "Cập nhật tăng số lượng khách đã đặt cho đợt khởi hành")
+    @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN')")
+    @Operation(summary = "Cập nhật tăng số lượng khách đã đặt cho đợt khởi hành (Vendor/Admin)")
     public ResponseEntity<ApiResponse<Map<String, Object>>> bookSeats(
             @PathVariable Long id,
-            @RequestParam(defaultValue = "1") int guests
+            @RequestParam(defaultValue = "1") int guests,
+            @AuthenticationPrincipal UserDetails userDetails
     ) {
         TourSchedule schedule = tourScheduleRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("TourSchedule", "id", id));
+        assertTourOwnershipOrAdmin(schedule.getTour(), userDetails);
         int nextBooked = Math.min(schedule.getMaxParticipants(), schedule.getBookedCount() + Math.max(1, guests));
         schedule.setBookedCount(nextBooked);
         TourSchedule saved = tourScheduleRepository.save(schedule);
         return ResponseEntity.ok(ApiResponse.success("Cập nhật số chỗ thành công", lifecycleService.toDto(saved)));
+    }
+
+    private void assertTourOwnershipOrAdmin(Tour tour, UserDetails userDetails) {
+        if (userDetails == null) {
+            return;
+        }
+        boolean isAdmin = userDetails.getAuthorities() != null && userDetails.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+        if (isAdmin) {
+            return;
+        }
+        String vendorEmail = tour != null && tour.getVendor() != null ? tour.getVendor().getEmail() : null;
+        if (vendorEmail == null || !vendorEmail.equalsIgnoreCase(userDetails.getUsername())) {
+            throw new ForbiddenException("Bạn không có quyền quản lý lịch khởi hành của tour thuộc đại lý khác.");
+        }
     }
 }

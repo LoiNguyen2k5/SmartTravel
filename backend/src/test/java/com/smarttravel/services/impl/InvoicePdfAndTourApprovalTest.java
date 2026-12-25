@@ -241,6 +241,17 @@ class InvoicePdfAndTourApprovalTest {
         assertThrows(BadRequestException.class,
                 () -> bookingService.createBooking(req, "customer@test.com"));
         verify(bookingRepository, never()).save(any());
+
+        // P1-12: Khách ẩn danh hoặc khách hàng thường không được xem trước chi tiết tour PENDING_APPROVAL/REJECTED
+        pendingTour.setStatus(TourStatus.PENDING_APPROVAL);
+        assertThrows(com.smarttravel.exceptions.ResourceNotFoundException.class,
+                () -> tourService.getTourById(200L, null));
+        assertThrows(com.smarttravel.exceptions.ResourceNotFoundException.class,
+                () -> tourService.getTourById(200L, "customer@test.com"));
+        // Chủ tour (Vendor) và Admin được phép xem để kiểm duyệt / chỉnh sửa
+        assertEquals(200L, tourService.getTourById(200L, "vendor@test.com").getId());
+        when(userRepository.findByEmail("admin@test.com")).thenReturn(Optional.of(adminUser));
+        assertEquals(200L, tourService.getTourById(200L, "admin@test.com").getId());
     }
 
     @Test

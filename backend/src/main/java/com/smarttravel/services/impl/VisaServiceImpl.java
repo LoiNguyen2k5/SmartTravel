@@ -4,6 +4,7 @@ import com.smarttravel.dto.request.VisaRequirementRequestDto;
 import com.smarttravel.dto.request.VisaTemplateRequest;
 import com.smarttravel.dto.response.*;
 import com.smarttravel.entities.*;
+import com.smarttravel.enums.BookingStatus;
 import com.smarttravel.enums.RoleEnum;
 import com.smarttravel.enums.VisaApplicationStatus;
 import com.smarttravel.enums.VisaDocumentStatus;
@@ -116,6 +117,9 @@ public class VisaServiceImpl implements VisaService {
         if (!Boolean.TRUE.equals(booking.getVisaOptIn())) {
             throw new BadRequestException("Đơn đặt tour này không đăng ký dịch vụ ủy quyền làm Visa (khách hàng tự túc Visa).");
         }
+        if (!isBookingEligibleForVisa(booking)) {
+            throw new BadRequestException("Chỉ có thể khởi tạo và xử lý hồ sơ Visa sau khi đơn đặt tour đã thanh toán tối thiểu cọc 30% (và chưa bị hủy).");
+        }
 
         Optional<VisaApplication> existing = visaApplicationRepository.findByBookingId(bookingId);
         if (existing.isPresent()) {
@@ -156,6 +160,10 @@ public class VisaServiceImpl implements VisaService {
                 .orElseThrow(() -> new ResourceNotFoundException("VisaApplication", "id", applicationId));
 
         assertBookingCustomerOrAdmin(app.getBooking(), currentUser);
+
+        if (!isBookingEligibleForVisa(app.getBooking())) {
+            throw new BadRequestException("Đơn đặt tour chưa thanh toán cọc 30% hoặc đã bị hủy, không thể tải lên giấy tờ hồ sơ Visa.");
+        }
 
         if (EnumSet.of(VisaApplicationStatus.SUBMITTED, VisaApplicationStatus.PROCESSING, VisaApplicationStatus.APPROVED, VisaApplicationStatus.REJECTED).contains(app.getStatus())) {
             throw new BadRequestException("Hồ sơ đã được Đại lý mang nộp tại ĐSQ hoặc đã có kết quả cuối cùng nên không thể thay đổi giấy tờ.");
@@ -320,8 +328,9 @@ public class VisaServiceImpl implements VisaService {
         VisaTemplate template = visaTemplateRepository.findById(templateId)
                 .orElseThrow(() -> new ResourceNotFoundException("VisaTemplate", "id", templateId));
 
-        if (!isAdmin && template.getVendor() != null && !template.getVendor().getId().equals(user.getId())) {
-            throw new ForbiddenException("Bạn không có quyền chỉnh sửa mẫu Visa của đại lý khác.");
+        // P0-06: Chặn Vendor sửa mẫu Visa mặc định cấp hệ thống (vendor == null) hoặc mẫu của đại lý khác
+        if (!isAdmin && (template.getVendor() == null || !template.getVendor().getId().equals(user.getId()))) {
+            throw new ForbiddenException("Bạn không có quyền chỉnh sửa mẫu Visa mặc định hệ thống hoặc của đại lý khác.");
         }
 
         template.setCountry(request.getCountry().trim());
@@ -359,8 +368,9 @@ public class VisaServiceImpl implements VisaService {
         VisaTemplate template = visaTemplateRepository.findById(templateId)
                 .orElseThrow(() -> new ResourceNotFoundException("VisaTemplate", "id", templateId));
 
-        if (!isAdmin && template.getVendor() != null && !template.getVendor().getId().equals(user.getId())) {
-            throw new ForbiddenException("Bạn không có quyền xóa mẫu Visa của đại lý khác.");
+        // P0-06: Chặn Vendor xóa mẫu Visa mặc định cấp hệ thống (vendor == null) hoặc mẫu của đại lý khác
+        if (!isAdmin && (template.getVendor() == null || !template.getVendor().getId().equals(user.getId()))) {
+            throw new ForbiddenException("Bạn không có quyền xóa mẫu Visa mặc định hệ thống hoặc của đại lý khác.");
         }
 
         List<Tour> linkedTours = tourRepository.findByVisaTemplateId(templateId);
@@ -431,9 +441,23 @@ public class VisaServiceImpl implements VisaService {
                 ? visaApplicationRepository.findAllByOrderByCreatedAtDesc()
                 : visaApplicationRepository.findByBookingTourVendorIdOrderByCreatedAtDesc(user.getId());
 
+        // P1-11: Loại bỏ đơn chưa thanh toán (PENDING) và đơn đã hủy/hoàn tiền (CANCELLED/REFUNDED) khỏi hàng đợi xử lý của Vendor
         return apps.stream()
+                .filter(app -> isBookingEligibleForVisa(app.getBooking()))
                 .map(this::mapToApplicationResponse)
                 .collect(Collectors.toList());
+    }
+
+    private boolean isBookingEligibleForVisa(Booking booking) {
+        if (booking == null || booking.getStatus() == null) {
+            return false;
+        }
+        BookingStatus st = booking.getStatus();
+        return st == BookingStatus.DEPOSITED
+                || st == BookingStatus.PAID
+                || st == BookingStatus.CONFIRMED
+                || st == BookingStatus.CHECKED_IN
+                || st == BookingStatus.COMPLETED;
     }
 
     @Override

@@ -15,38 +15,23 @@ import com.smarttravel.dto.response.PaymentResponse;
 
 
 import com.smarttravel.entities.Booking;
-
-
-
 import com.smarttravel.entities.Payment;
-
-
-
+import com.smarttravel.entities.User;
+import com.smarttravel.entities.VisaApplication;
+import com.smarttravel.entities.VisaStatusLog;
 import com.smarttravel.enums.BookingStatus;
-
-
-
 import com.smarttravel.enums.PaymentMethod;
-
-
-
 import com.smarttravel.enums.PaymentStatus;
-
-
-
+import com.smarttravel.enums.RoleEnum;
+import com.smarttravel.enums.VisaApplicationStatus;
 import com.smarttravel.exceptions.BadRequestException;
-
-
-
+import com.smarttravel.exceptions.ForbiddenException;
 import com.smarttravel.exceptions.ResourceNotFoundException;
-
-
-
 import com.smarttravel.repositories.BookingRepository;
-
-
-
 import com.smarttravel.repositories.PaymentRepository;
+import com.smarttravel.repositories.UserRepository;
+import com.smarttravel.repositories.VisaApplicationRepository;
+import com.smarttravel.repositories.VisaStatusLogRepository;
 
 
 
@@ -111,25 +96,22 @@ public class PaymentServiceImpl implements PaymentService {
 
 
     private final PaymentRepository paymentRepository;
-
-
-
     private final BookingRepository bookingRepository;
-
-
-
+    private final UserRepository userRepository;
+    private final VisaApplicationRepository visaApplicationRepository;
+    private final VisaStatusLogRepository visaStatusLogRepository;
     private final VNPayConfig vnPayConfig;
-
-
-
     private final com.smarttravel.services.EmailService emailService;
-
-
-
     private final com.smarttravel.services.InvoicePdfService invoicePdfService;
 
     @org.springframework.beans.factory.annotation.Value("${app.sepay.api-token:}")
     private String sepayApiToken;
+
+    @org.springframework.beans.factory.annotation.Value("${app.sepay.webhook-secret:}")
+    private String sepayWebhookSecret;
+
+    @org.springframework.beans.factory.annotation.Value("${app.payment.sandbox-enabled:true}")
+    private boolean sandboxEnabled;
 
     private static volatile long lastSepayPollTime = 0L;
     private static final java.net.http.HttpClient SEPAY_HTTP_CLIENT = java.net.http.HttpClient.newBuilder()
@@ -160,86 +142,47 @@ public class PaymentServiceImpl implements PaymentService {
 
 
         if (!booking.getUser().getEmail().equals(userEmail)) {
-
-
-
             throw new BadRequestException("Bạn không có quyền thanh toán cho đơn hàng này");
-
-
-
+        }
+        if (booking.getStatus() == BookingStatus.CANCELLED || booking.getStatus() == BookingStatus.REFUNDED) {
+            throw new BadRequestException("Đơn hàng đã bị hủy hoặc đã hoàn tiền, không thể thanh toán.");
         }
 
-
-
-        boolean isDeposit = (booking.getStatus() == BookingStatus.DEPOSITED)
-
-
-
-                || Boolean.TRUE.equals(booking.getIsDeposit())
-
-
-
-                || (booking.getNotes() != null && booking.getNotes().contains("DAT_COC_30"));
-
-
+        // P0-03: Nếu đơn đã cọc 30% (DEPOSITED) thì tạo link thu 70% remainingAmount, KHÔNG thu lại 30% depositAmount
+        boolean isPayingRemaining = booking.getStatus() == BookingStatus.DEPOSITED;
+        boolean isDeposit = !isPayingRemaining && (Boolean.TRUE.equals(booking.getIsDeposit())
+                || (booking.getNotes() != null && booking.getNotes().contains("DAT_COC_30")));
 
         BigDecimal totalAmount = booking.getTotalPrice() != null ? booking.getTotalPrice() : BigDecimal.ZERO;
-
-
-
-        BigDecimal actualPayAmount = isDeposit
-
-
-
-                ? (booking.getDepositAmount() != null && booking.getDepositAmount().compareTo(BigDecimal.ZERO) > 0
-
-
-
+        BigDecimal actualPayAmount;
+        if (isPayingRemaining) {
+            BigDecimal rem = booking.getRemainingAmount();
+            if (rem == null || rem.compareTo(BigDecimal.ZERO) <= 0) {
+                BigDecimal dep = booking.getDepositAmount() != null && booking.getDepositAmount().compareTo(BigDecimal.ZERO) > 0
                         ? booking.getDepositAmount()
-
-
-
-                        : totalAmount.multiply(new BigDecimal("0.3")).setScale(0, java.math.RoundingMode.HALF_UP))
-
-
-
-                : totalAmount;
-
-
+                        : totalAmount.multiply(new BigDecimal("0.3")).setScale(0, java.math.RoundingMode.HALF_UP);
+                rem = totalAmount.subtract(dep).max(BigDecimal.ZERO);
+            }
+            actualPayAmount = rem;
+        } else if (isDeposit) {
+            actualPayAmount = booking.getDepositAmount() != null && booking.getDepositAmount().compareTo(BigDecimal.ZERO) > 0
+                    ? booking.getDepositAmount()
+                    : totalAmount.multiply(new BigDecimal("0.3")).setScale(0, java.math.RoundingMode.HALF_UP);
+        } else {
+            actualPayAmount = totalAmount;
+        }
 
         long amountInVND = actualPayAmount.longValue() * 100;
-
-
-
         Map<String, String> vnp_Params = new HashMap<>();
-
-
-
         vnp_Params.put("vnp_Version", "2.1.0");
-
-
-
         vnp_Params.put("vnp_Command", "pay");
-
-
-
         vnp_Params.put("vnp_TmnCode", vnPayConfig.getVnp_TmnCode());
-
-
-
         vnp_Params.put("vnp_Amount", String.valueOf(amountInVND));
-
-
-
         vnp_Params.put("vnp_CurrCode", "VND");
-
-
-
         vnp_Params.put("vnp_TxnRef", booking.getBookingCode());
-
-
-
-        vnp_Params.put("vnp_OrderInfo", (isDeposit ? "Dat coc 30% don hang: " : "Thanh toan don hang: ") + booking.getBookingCode());
+        vnp_Params.put("vnp_OrderInfo", (isPayingRemaining
+                ? "Tat toan 70% con lai don hang: "
+                : (isDeposit ? "Dat coc 30% don hang: " : "Thanh toan don hang: ")) + booking.getBookingCode());
 
 
 
@@ -452,23 +395,32 @@ public class PaymentServiceImpl implements PaymentService {
 
 
     public PaymentResponse processVNPayCallback(Map<String, String> queryParams) {
-
-
+        // P0-04: Xác minh chữ ký HMAC-SHA512 VNPay nếu có chữ ký hoặc đang dùng TmnCode thật
+        String receivedHash = queryParams.get("vnp_SecureHash");
+        boolean isLiveTmn = vnPayConfig.getVnp_TmnCode() != null && !"DEMO1234".equalsIgnoreCase(vnPayConfig.getVnp_TmnCode());
+        if ((receivedHash != null && !receivedHash.isBlank()) || isLiveTmn) {
+            if (receivedHash == null || receivedHash.isBlank()) {
+                throw new BadRequestException("Thiếu chữ ký xác thực vnp_SecureHash từ VNPay.");
+            }
+            Map<String, String> fieldsToSign = new HashMap<>(queryParams);
+            fieldsToSign.remove("vnp_SecureHash");
+            fieldsToSign.remove("vnp_SecureHashType");
+            String expectedHash = VNPayConfig.hashAllFields(fieldsToSign, vnPayConfig.getVnp_HashSecret());
+            if (!receivedHash.equalsIgnoreCase(expectedHash)) {
+                throw new BadRequestException("Chữ ký giao dịch VNPay không hợp lệ (sai vnp_SecureHash).");
+            }
+        }
 
         String vnp_ResponseCode = queryParams.get("vnp_ResponseCode");
-
-
-
         String vnp_TxnRef = queryParams.get("vnp_TxnRef");
-
-
-
         String vnp_TransactionNo = queryParams.get("vnp_TransactionNo");
-
-
 
         Booking booking = findBookingFlexible(vnp_TxnRef)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking", "bookingCode", vnp_TxnRef));
+
+        if (booking.getStatus() == BookingStatus.CANCELLED || booking.getStatus() == BookingStatus.REFUNDED) {
+            throw new BadRequestException("Đơn hàng " + booking.getBookingCode() + " đã bị hủy hoặc hoàn tiền.");
+        }
 
         Payment payment = paymentRepository.findByBookingId(booking.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Payment", "bookingId", booking.getId()));
@@ -657,8 +609,33 @@ public class PaymentServiceImpl implements PaymentService {
 
 
 
+    private static final long PAYMENT_CACHE_TTL_MS = 15L * 60L * 1000L; // 15 phút
     private static final Map<String, Long> PAID_CODES_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
     private static final Map<String, Long> REMAINING_PAID_CODES_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public static void evictPaymentCache(String bookingCode) {
+        if (bookingCode == null || bookingCode.isBlank()) {
+            return;
+        }
+        String clean = bookingCode.trim().replaceAll("\\s+", "").toUpperCase();
+        PAID_CODES_CACHE.remove(clean);
+        REMAINING_PAID_CODES_CACHE.remove(clean);
+        if (clean.contains("-")) {
+            String noHyphen = clean.replace("-", "");
+            PAID_CODES_CACHE.remove(noHyphen);
+            REMAINING_PAID_CODES_CACHE.remove(noHyphen);
+        } else if (clean.startsWith("BK")) {
+            String withHyphen = "BK-" + clean.substring(2);
+            PAID_CODES_CACHE.remove(withHyphen);
+            REMAINING_PAID_CODES_CACHE.remove(withHyphen);
+        }
+    }
+
+    private static void pruneExpiredCache() {
+        long cutoff = System.currentTimeMillis() - PAYMENT_CACHE_TTL_MS;
+        PAID_CODES_CACHE.entrySet().removeIf(e -> e.getValue() == null || e.getValue() < cutoff);
+        REMAINING_PAID_CODES_CACHE.entrySet().removeIf(e -> e.getValue() == null || e.getValue() < cutoff);
+    }
 
     private Optional<Booking> findBookingFlexible(String bookingCode) {
         if (bookingCode == null || bookingCode.isBlank()) return Optional.empty();
@@ -783,60 +760,65 @@ public class PaymentServiceImpl implements PaymentService {
 
 
         if (matchedBookingCode == null) {
-
-
-
             return false;
-
-
-
         }
 
-
-
-        // Lưu vào Cache ngay lập tức để Polling bắt được trong mọi trường hợp
-
-
-
-        PAID_CODES_CACHE.put(matchedBookingCode, System.currentTimeMillis());
-
-
-
-        if (matchedBookingCode.contains("-")) {
-
-
-
-            PAID_CODES_CACHE.put(matchedBookingCode.replace("-", ""), System.currentTimeMillis());
-
-
-
-        } else if (matchedBookingCode.startsWith("BK")) {
-
-
-
-            PAID_CODES_CACHE.put("BK-" + matchedBookingCode.substring(2), System.currentTimeMillis());
-
-
-
+        // P0-04: Xác thực webhook secret nếu đã cấu hình trên môi trường Production
+        if (sepayWebhookSecret != null && !sepayWebhookSecret.isBlank()) {
+            Object authObj = webhookData.get("_authHeader");
+            String authStr = authObj != null ? authObj.toString().trim() : "";
+            boolean secretMatches = authStr.equals(sepayWebhookSecret.trim())
+                    || authStr.equals("Apikey " + sepayWebhookSecret.trim())
+                    || authStr.equals("Bearer " + sepayWebhookSecret.trim());
+            if (!secretMatches && !Boolean.TRUE.equals(webhookData.get("_internalSync"))) {
+                log.warn("processSepayWebhook: Từ chối webhook SePay do sai secret/Authorization.");
+                return false;
+            }
         }
 
-
+        pruneExpiredCache();
 
         // Look for exact code or without hyphen in DB
-
-
-
         final String searchCode = matchedBookingCode;
-
-
-
         Optional<Booking> optionalBooking = findBookingFlexible(searchCode);
 
         if (optionalBooking.isPresent()) {
             Booking booking = optionalBooking.get();
+            if (booking.getStatus() == BookingStatus.CANCELLED || booking.getStatus() == BookingStatus.REFUNDED) {
+                log.warn("processSepayWebhook: Bỏ qua giao dịch cho đơn {} vì đơn đã ở trạng thái {}.", booking.getBookingCode(), booking.getStatus());
+                return false;
+            }
             BigDecimal totalAmount = booking.getTotalPrice() != null ? booking.getTotalPrice() : BigDecimal.ZERO;
             String txnId = webhookData.containsKey("id") ? webhookData.get("id").toString() : UUID.randomUUID().toString();
             boolean isCurrentlyDeposited = booking.getStatus() == BookingStatus.DEPOSITED;
+
+            // Kiểm tra số tiền chuyển khoản thực tế (nếu tắt Sandbox thì bắt buộc đủ số tiền cần thu)
+            Object amtObj = webhookData.get("transferAmount");
+            if (amtObj != null) {
+                try {
+                    BigDecimal transferAmt = new BigDecimal(amtObj.toString().trim());
+                    if (transferAmt.compareTo(BigDecimal.ZERO) <= 0) {
+                        return false;
+                    }
+                    BigDecimal expectedMin = isCurrentlyDeposited
+                            ? (booking.getRemainingAmount() != null ? booking.getRemainingAmount() : BigDecimal.ZERO)
+                            : (Boolean.TRUE.equals(booking.getIsDeposit())
+                                ? (booking.getDepositAmount() != null ? booking.getDepositAmount() : BigDecimal.ZERO)
+                                : totalAmount);
+                    if (!sandboxEnabled && expectedMin.compareTo(BigDecimal.ZERO) > 0 && transferAmt.compareTo(expectedMin) < 0) {
+                        log.warn("processSepayWebhook: Số tiền chuyển ({}) thấp hơn số tiền cần thu ({}) cho đơn {}.", transferAmt, expectedMin, booking.getBookingCode());
+                        return false;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+
+            PAID_CODES_CACHE.put(matchedBookingCode, System.currentTimeMillis());
+            if (matchedBookingCode.contains("-")) {
+                PAID_CODES_CACHE.put(matchedBookingCode.replace("-", ""), System.currentTimeMillis());
+            } else if (matchedBookingCode.startsWith("BK")) {
+                PAID_CODES_CACHE.put("BK-" + matchedBookingCode.substring(2), System.currentTimeMillis());
+            }
 
             if (isCurrentlyDeposited) {
                 Payment existingPayment = paymentRepository.findByBookingId(booking.getId()).orElse(null);
@@ -1006,6 +988,7 @@ public class PaymentServiceImpl implements PaymentService {
                             webhookPayload.put("content", txContent);
                             webhookPayload.put("transactionContent", tx.path("transaction_content").asText(""));
                             webhookPayload.put("transferAmount", tx.path("amount_in").asText("5000"));
+                            webhookPayload.put("_internalSync", true);
                             processSepayWebhook(webhookPayload);
                             break;
                         }
@@ -1039,10 +1022,26 @@ public class PaymentServiceImpl implements PaymentService {
                 || REMAINING_PAID_CODES_CACHE.containsKey(cleanCode.replace("-", ""))
                 || (!cleanCode.contains("-") && cleanCode.startsWith("BK") && REMAINING_PAID_CODES_CACHE.containsKey("BK-" + cleanCode.substring(2)));
 
+        pruneExpiredCache();
         Optional<Booking> optionalBooking = findBookingFlexible(cleanCode);
 
         if (optionalBooking.isPresent()) {
             Booking booking = optionalBooking.get();
+            // P1-02: Nếu đơn đã bị hủy hoặc hoàn tiền trong DB thì luôn báo chưa thanh toán (không dùng cache cũ)
+            if (booking.getStatus() == BookingStatus.CANCELLED || booking.getStatus() == BookingStatus.REFUNDED) {
+                evictPaymentCache(booking.getBookingCode());
+                Map<String, Object> cancelledRes = new HashMap<>();
+                cancelledRes.put("bookingCode", booking.getBookingCode());
+                cancelledRes.put("status", booking.getStatus().name());
+                cancelledRes.put("isPaid", false);
+                cancelledRes.put("isFullyPaid", false);
+                cancelledRes.put("isDeposited", false);
+                cancelledRes.put("remainingAmount", BigDecimal.ZERO);
+                cancelledRes.put("depositAmount", booking.getDepositAmount() != null ? booking.getDepositAmount() : BigDecimal.ZERO);
+                cancelledRes.put("totalPrice", booking.getTotalPrice());
+                return cancelledRes;
+            }
+
             boolean isDepositChoice = Boolean.TRUE.equals(booking.getIsDeposit())
                     || (booking.getNotes() != null && booking.getNotes().contains("DAT_COC_30"));
 
@@ -1055,10 +1054,10 @@ public class PaymentServiceImpl implements PaymentService {
                     || (isPaidFromCache && isDepositChoice && !isFullyPaidFromCache);
 
             boolean isFullyPaid = isFullyPaidFromCache || isAlreadyFullyPaid;
-            boolean isPaid = isPaidFromCache 
-                    || booking.getStatus() == BookingStatus.DEPOSITED 
-                    || booking.getStatus() == BookingStatus.PAID 
-                    || booking.getStatus() == BookingStatus.CHECKED_IN 
+            boolean isPaid = isPaidFromCache
+                    || booking.getStatus() == BookingStatus.DEPOSITED
+                    || booking.getStatus() == BookingStatus.PAID
+                    || booking.getStatus() == BookingStatus.CHECKED_IN
                     || booking.getStatus() == BookingStatus.COMPLETED;
 
             Map<String, Object> result = new HashMap<>();
@@ -1080,260 +1079,137 @@ public class PaymentServiceImpl implements PaymentService {
             return result;
         }
 
-        if (isFullyPaidFromCache) {
-            Map<String, Object> result = new HashMap<>();
-            result.put("bookingCode", cleanCode);
-            result.put("status", "PAID");
-            result.put("isPaid", true);
-            result.put("isFullyPaid", true);
-            result.put("isDeposited", false);
-            result.put("remainingAmount", BigDecimal.ZERO);
-            return result;
-        }
-
-        if (isPaidFromCache) {
-            Map<String, Object> result = new HashMap<>();
-            result.put("bookingCode", cleanCode);
-            result.put("status", "DEPOSITED");
-            result.put("isPaid", true);
-            result.put("isFullyPaid", false);
-            result.put("isDeposited", true);
-            result.put("remainingAmount", BigDecimal.valueOf(700000));
-            return result;
-        }
-
-        return Map.of("isPaid", false, "status", "NOT_FOUND");
+        // P1-02: Không trả số cứng 700000 khi đơn không tồn tại trong DB
+        return Map.of("isPaid", false, "isFullyPaid", false, "isDeposited", false, "status", "NOT_FOUND");
     }
 
-
+    @Override
+    @Transactional
+    public boolean markBookingAsPaid(String bookingCode) {
+        return markBookingAsPaid(bookingCode, null);
+    }
 
     @Override
-
-
-
     @Transactional
+    public boolean markBookingAsPaid(String bookingCode, String actorEmail) {
+        if (!sandboxEnabled) {
+            throw new ForbiddenException("Chế độ xác nhận thanh toán Sandbox đang bị tắt trên môi trường này.");
+        }
+        if (bookingCode == null || bookingCode.isBlank()) {
+            return false;
+        }
 
+        String cleanCode = bookingCode.trim().replaceAll("\\s+", "").toUpperCase();
+        Booking booking = findBookingFlexible(cleanCode)
+                .orElseThrow(() -> new ResourceNotFoundException("Booking", "bookingCode", cleanCode));
 
+        assertBookingOwnerOrAdmin(booking, actorEmail);
 
-    public boolean markBookingAsPaid(String bookingCode) {
-        if (bookingCode == null) return false;
+        if (booking.getStatus() == BookingStatus.CANCELLED || booking.getStatus() == BookingStatus.REFUNDED) {
+            evictPaymentCache(booking.getBookingCode());
+            throw new BadRequestException("Đơn hàng " + booking.getBookingCode() + " đã bị hủy hoặc hết thời hạn giữ chỗ 3 phút. Vui lòng tạo đơn đặt tour mới.");
+        }
 
-        String cleanCode = bookingCode.trim().replaceAll("\s+", "").toUpperCase();
-
+        pruneExpiredCache();
         PAID_CODES_CACHE.put(cleanCode, System.currentTimeMillis());
-
         if (cleanCode.contains("-")) {
             PAID_CODES_CACHE.put(cleanCode.replace("-", ""), System.currentTimeMillis());
         } else if (cleanCode.startsWith("BK")) {
             PAID_CODES_CACHE.put("BK-" + cleanCode.substring(2), System.currentTimeMillis());
         }
 
-        Optional<Booking> optionalBooking = findBookingFlexible(cleanCode);
-
-
-
-        if (optionalBooking.isPresent()) {
-
-
-
-            Booking booking = optionalBooking.get();
-
-
-
-            boolean isDeposit = (booking.getStatus() == BookingStatus.DEPOSITED)
-
-
-
-                    || Boolean.TRUE.equals(booking.getIsDeposit())
-
-
-
-                    || (booking.getNotes() != null && booking.getNotes().contains("DAT_COC_30"));
-
-
-
-            BigDecimal totalAmount = booking.getTotalPrice() != null ? booking.getTotalPrice() : BigDecimal.ZERO;
-
-
-
-            BigDecimal actualPayAmount = isDeposit
-
-
-
-                    ? (booking.getDepositAmount() != null && booking.getDepositAmount().compareTo(BigDecimal.ZERO) > 0
-
-
-
-                            ? booking.getDepositAmount()
-
-
-
-                            : totalAmount.multiply(new BigDecimal("0.3")).setScale(0, java.math.RoundingMode.HALF_UP))
-
-
-
-                    : totalAmount;
-
-
-
-            BookingStatus targetStatus = isDeposit ? BookingStatus.DEPOSITED : BookingStatus.PAID;
-
-
-
-            boolean isAlreadyPaid = (booking.getStatus() == BookingStatus.PAID || booking.getStatus() == BookingStatus.DEPOSITED);
-
-
-
-            Payment payment = paymentRepository.findByBookingId(booking.getId())
-
-
-
-                    .orElse(Payment.builder()
-
-
-
-                            .booking(booking)
-
-
-
-                            .amount(actualPayAmount)
-
-
-
-                            .paymentMethod(PaymentMethod.BANK_TRANSFER)
-
-
-
-                            .build());
-
-
-
-            if (payment.getPaymentStatus() == PaymentStatus.PAID) {
-
-
-
-                isAlreadyPaid = true;
-
-
-
-            }
-
-
-
-            if (isDeposit) {
-                if (booking.getDepositAmount() == null || booking.getDepositAmount().compareTo(BigDecimal.ZERO) <= 0) {
-                    booking.setDepositAmount(actualPayAmount);
-                }
-                if (booking.getRemainingAmount() == null || booking.getRemainingAmount().compareTo(BigDecimal.ZERO) <= 0) {
-                    booking.setRemainingAmount(totalAmount.subtract(actualPayAmount));
-                }
-                booking.setPaidAmount(actualPayAmount);
-            } else {
-                booking.setRemainingAmount(BigDecimal.ZERO);
-                booking.setPaidAmount(totalAmount);
-            }
-
-            booking.setStatus(targetStatus);
-
-
-
-            bookingRepository.save(booking);
-
-
-
-            payment.setAmount(actualPayAmount);
-
-
-
-            payment.setPaymentStatus(PaymentStatus.PAID);
-
-
-
-            if (payment.getTransactionId() == null || payment.getTransactionId().isBlank()) {
-
-
-
-                payment.setTransactionId("TEST-" + System.currentTimeMillis());
-
-
-
-            }
-
-
-
-            if (payment.getPaymentTime() == null) {
-
-
-
-                payment.setPaymentTime(LocalDateTime.now());
-
-
-
-            }
-
-
-
-            Payment savedPayment = paymentRepository.save(payment);
-
-
-
-            if (!isAlreadyPaid) {
-
-
-
-                triggerPostPaymentNotificationAndInvoice(booking, savedPayment);
-
-
-
-            } else {
-
-
-
-                log.info("markBookingAsPaid: Đơn hàng {} đã được thanh toán trước đó. Bỏ qua gửi email trùng lặp.", cleanCode);
-
-
-
-            }
-
-
-
-            return true;
-
-
-
+        boolean isDeposit = (booking.getStatus() == BookingStatus.DEPOSITED)
+                || Boolean.TRUE.equals(booking.getIsDeposit())
+                || (booking.getNotes() != null && booking.getNotes().contains("DAT_COC_30"));
+
+        BigDecimal totalAmount = booking.getTotalPrice() != null ? booking.getTotalPrice() : BigDecimal.ZERO;
+        BigDecimal actualPayAmount = isDeposit
+                ? (booking.getDepositAmount() != null && booking.getDepositAmount().compareTo(BigDecimal.ZERO) > 0
+                        ? booking.getDepositAmount()
+                        : totalAmount.multiply(new BigDecimal("0.3")).setScale(0, java.math.RoundingMode.HALF_UP))
+                : totalAmount;
+
+        BookingStatus targetStatus = isDeposit ? BookingStatus.DEPOSITED : BookingStatus.PAID;
+        boolean isAlreadyPaid = (booking.getStatus() == BookingStatus.PAID || booking.getStatus() == BookingStatus.DEPOSITED);
+
+        Payment payment = paymentRepository.findByBookingId(booking.getId())
+                .orElse(Payment.builder()
+                        .booking(booking)
+                        .amount(actualPayAmount)
+                        .paymentMethod(PaymentMethod.BANK_TRANSFER)
+                        .build());
+        if (payment.getPaymentStatus() == PaymentStatus.PAID) {
+            isAlreadyPaid = true;
         }
 
+        if (isDeposit) {
+            if (booking.getDepositAmount() == null || booking.getDepositAmount().compareTo(BigDecimal.ZERO) <= 0) {
+                booking.setDepositAmount(actualPayAmount);
+            }
+            if (booking.getRemainingAmount() == null || booking.getRemainingAmount().compareTo(BigDecimal.ZERO) <= 0) {
+                booking.setRemainingAmount(totalAmount.subtract(actualPayAmount));
+            }
+            booking.setPaidAmount(actualPayAmount);
+        } else {
+            booking.setRemainingAmount(BigDecimal.ZERO);
+            booking.setPaidAmount(totalAmount);
+        }
 
+        booking.setStatus(targetStatus);
+        bookingRepository.save(booking);
+
+        payment.setAmount(actualPayAmount);
+        payment.setPaymentStatus(PaymentStatus.PAID);
+        if (payment.getTransactionId() == null || payment.getTransactionId().isBlank()) {
+            payment.setTransactionId("TEST-" + System.currentTimeMillis());
+        }
+        if (payment.getPaymentTime() == null) {
+            payment.setPaymentTime(LocalDateTime.now());
+        }
+        Payment savedPayment = paymentRepository.save(payment);
+
+        if (!isAlreadyPaid) {
+            triggerPostPaymentNotificationAndInvoice(booking, savedPayment);
+        } else {
+            ensureVisaApplicationInitialized(booking);
+            log.info("markBookingAsPaid: Đơn hàng {} đã được thanh toán trước đó. Bỏ qua gửi email trùng lặp.", cleanCode);
+        }
 
         return true;
-
-
-
     }
 
-
+    @Override
+    @Transactional
+    public boolean payRemainingAmount(String bookingCode) {
+        return payRemainingAmount(bookingCode, null);
+    }
 
     @Override
-
-
-
     @Transactional
+    public boolean payRemainingAmount(String bookingCode, String actorEmail) {
+        if (!sandboxEnabled) {
+            throw new ForbiddenException("Chế độ xác nhận tất toán Sandbox đang bị tắt trên môi trường này.");
+        }
+        if (bookingCode == null || bookingCode.isBlank()) {
+            return false;
+        }
 
+        String cleanCode = bookingCode.trim().replaceAll("\\s+", "").toUpperCase();
+        Optional<Booking> optionalBooking = findBookingFlexible(cleanCode);
+        if (optionalBooking.isEmpty()) {
+            throw new ResourceNotFoundException("Booking", "bookingCode", cleanCode);
+        }
+        Booking booking = optionalBooking.get();
+        assertBookingOwnerOrAdmin(booking, actorEmail);
 
+        if (booking.getStatus() == BookingStatus.CANCELLED || booking.getStatus() == BookingStatus.REFUNDED) {
+            evictPaymentCache(booking.getBookingCode());
+            throw new BadRequestException("Đơn hàng đã bị hủy hoặc hoàn tiền, không thể tất toán.");
+        }
 
-    public boolean payRemainingAmount(String bookingCode) {
-
-
-
-        if (bookingCode == null) return false;
-
-
-
-        String cleanCode = bookingCode.trim().replaceAll("\s+", "").toUpperCase();
-
+        pruneExpiredCache();
         PAID_CODES_CACHE.put(cleanCode, System.currentTimeMillis());
         REMAINING_PAID_CODES_CACHE.put(cleanCode, System.currentTimeMillis());
-
         if (cleanCode.contains("-")) {
             PAID_CODES_CACHE.put(cleanCode.replace("-", ""), System.currentTimeMillis());
             REMAINING_PAID_CODES_CACHE.put(cleanCode.replace("-", ""), System.currentTimeMillis());
@@ -1342,17 +1218,7 @@ public class PaymentServiceImpl implements PaymentService {
             REMAINING_PAID_CODES_CACHE.put("BK-" + cleanCode.substring(2), System.currentTimeMillis());
         }
 
-        Optional<Booking> optionalBooking = findBookingFlexible(cleanCode);
-
-
-
         if (optionalBooking.isPresent()) {
-
-
-
-            Booking booking = optionalBooking.get();
-
-
 
             // Chống gửi email trùng lặp nếu đơn hàng đã được tất toán 100% trước đó
 
@@ -1496,6 +1362,9 @@ public class PaymentServiceImpl implements PaymentService {
             }
         } catch (Exception ignored) {}
 
+        // P1-11: Khởi tạo tự động hồ sơ Visa khi đơn ủy quyền Visa đã thanh toán thành công (DEPOSITED / PAID)
+        ensureVisaApplicationInitialized(booking);
+
         // 1. Gửi email Vé điện tử E-Ticket
         emailService.sendETicketEmail(booking, payment);
 
@@ -1505,6 +1374,50 @@ public class PaymentServiceImpl implements PaymentService {
             emailService.sendInvoiceEmail(booking, payment, invoicePdf);
         } catch (Exception e) {
             log.error("Lỗi khi tự động xuất và gửi hóa đơn điện tử PDF: {}", e.getMessage(), e);
+        }
+    }
+
+    private void ensureVisaApplicationInitialized(Booking booking) {
+        if (booking == null || booking.getId() == null || !Boolean.TRUE.equals(booking.getVisaOptIn())) {
+            return;
+        }
+        if (booking.getStatus() != BookingStatus.DEPOSITED && booking.getStatus() != BookingStatus.PAID) {
+            return;
+        }
+        if (visaApplicationRepository.findByBookingId(booking.getId()).isPresent()) {
+            return;
+        }
+        VisaApplication visaApp = VisaApplication.builder()
+                .booking(booking)
+                .status(VisaApplicationStatus.PENDING_DOCS)
+                .notes("Đã xác nhận thanh toán đơn đặt tour có dịch vụ ủy quyền làm Visa. Vui lòng tải bản mềm giấy tờ trước hạn "
+                        + (booking.getVisaDeadline() != null ? booking.getVisaDeadline() : "quy định") + " để Đại lý sơ duyệt.")
+                .build();
+        VisaApplication savedVisaApp = visaApplicationRepository.save(visaApp);
+        visaStatusLogRepository.save(VisaStatusLog.builder()
+                .application(savedVisaApp)
+                .fromStatus(null)
+                .toStatus(VisaApplicationStatus.PENDING_DOCS)
+                .note("Tự động khởi tạo hồ sơ Visa sau khi đơn đặt tour hoàn tất thanh toán/đặt cọc")
+                .actorEmail(booking.getUser() != null ? booking.getUser().getEmail() : "SYSTEM")
+                .actorRole("SYSTEM")
+                .build());
+    }
+
+    private void assertBookingOwnerOrAdmin(Booking booking, String actorEmail) {
+        if (actorEmail == null || actorEmail.isBlank()) {
+            return;
+        }
+        boolean isOwner = booking.getUser() != null && booking.getUser().getEmail() != null
+                && booking.getUser().getEmail().equalsIgnoreCase(actorEmail);
+        if (isOwner) {
+            return;
+        }
+        boolean isAdmin = userRepository.findByEmail(actorEmail)
+                .map(u -> u.getRoles() != null && u.getRoles().stream().anyMatch(r -> r.getName() == RoleEnum.ROLE_ADMIN))
+                .orElse(false);
+        if (!isAdmin) {
+            throw new ForbiddenException("Bạn không có quyền xác nhận thanh toán cho đơn đặt tour của người dùng khác.");
         }
     }
 
@@ -1572,20 +1485,34 @@ public class PaymentServiceImpl implements PaymentService {
 
 
 
-        @Override
+    @Override
     @Transactional
     public String resendInvoiceEmail(String bookingCode, String targetEmail) {
+        return resendInvoiceEmail(bookingCode, targetEmail, null);
+    }
+
+    @Override
+    @Transactional
+    public String resendInvoiceEmail(String bookingCode, String targetEmail, String actorEmail) {
         if (bookingCode == null || bookingCode.isBlank()) {
             throw new BadRequestException("Mã đơn hàng không hợp lệ");
         }
 
-        String cleanCode = bookingCode.trim().replaceAll("\s+", "").toUpperCase();
+        String cleanCode = bookingCode.trim().replaceAll("\\s+", "").toUpperCase();
         Booking booking = findBookingFlexible(cleanCode)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking", "bookingCode", cleanCode));
 
-        if (targetEmail != null && targetEmail.contains("@")) {
-            booking.setContactEmail(targetEmail.trim());
-            bookingRepository.save(booking);
+        // P0-04: Chỉ cho phép đổi contactEmail khi đã xác thực đúng chủ đơn hoặc Admin
+        if (targetEmail != null && targetEmail.contains("@") && actorEmail != null && !actorEmail.isBlank()) {
+            boolean isOwner = booking.getUser() != null && booking.getUser().getEmail() != null
+                    && booking.getUser().getEmail().equalsIgnoreCase(actorEmail);
+            boolean isAdmin = userRepository.findByEmail(actorEmail)
+                    .map(u -> u.getRoles() != null && u.getRoles().stream().anyMatch(r -> r.getName() == RoleEnum.ROLE_ADMIN))
+                    .orElse(false);
+            if (isOwner || isAdmin) {
+                booking.setContactEmail(targetEmail.trim());
+                bookingRepository.save(booking);
+            }
         }
 
         Payment payment = paymentRepository.findByBookingId(booking.getId()).orElse(null);

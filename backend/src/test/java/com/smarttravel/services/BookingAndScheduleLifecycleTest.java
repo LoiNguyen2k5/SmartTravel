@@ -400,6 +400,7 @@ class BookingAndScheduleLifecycleTest {
                 .user(customer)
                 .tour(domesticTour)
                 .tourSchedule(openSchedule)
+                .totalPrice(new BigDecimal("3000000"))
                 .status(BookingStatus.PAID)
                 .build();
         noShowPaidBooking.setId(12L);
@@ -427,9 +428,65 @@ class BookingAndScheduleLifecycleTest {
         assertEquals(TourScheduleStatus.COMPLETED, openSchedule.getStatus());
         assertEquals("COMPLETED", result.get("status"));
         assertEquals(2, result.get("completedBookingsCount"));
+        assertEquals(1, result.get("noShowBookingsCount"));
         assertEquals(BookingStatus.COMPLETED, checkedInBooking.getStatus());
         assertEquals(BookingStatus.COMPLETED, legacyCheckedInBooking.getStatus());
-        assertEquals(BookingStatus.PAID, noShowPaidBooking.getStatus());
+        // P1-14: Đơn PAID chưa Check-in (No-show) tự chốt CANCELLED (SYSTEM), giữ 100% paidAmount, không hoàn tiền
+        assertEquals(BookingStatus.CANCELLED, noShowPaidBooking.getStatus());
+        assertEquals("SYSTEM", noShowPaidBooking.getCancelledBy());
+        assertEquals(new BigDecimal("3000000"), noShowPaidBooking.getPaidAmount());
+        assertEquals(BigDecimal.ZERO, noShowPaidBooking.getRefundedAmount());
+    }
+
+    @Test
+    void p0AndP1_serverSidePricing_singleRoomQuota_andPendingHoldExpiry() {
+        openSchedule.setMaxSingleRooms(2);
+        openSchedule.setBookedSingleRooms(1);
+
+        // Client cố tình truyền status=PAID, depositAmount=1đ và phụ thu âm -> Server phải bỏ qua & tự tính chuẩn
+        BookingCreateRequest req = new BookingCreateRequest();
+        req.setTourId(100L);
+        req.setTourScheduleId(500L);
+        req.setNumberOfAdults(2);
+        req.setNumberOfChildren(0);
+        req.setDepartureDate(openSchedule.getStartDate());
+        req.setStatus(BookingStatus.PAID);
+        req.setIsDeposit(true);
+        req.setDepositAmount(BigDecimal.ONE);
+        req.setSingleRoomSurcharge(true);
+        req.setSingleRoomCount(1);
+        req.setSingleRoomSurchargeAmount(new BigDecimal("-5000000"));
+
+        when(userRepository.findByEmail("cust@test.com")).thenReturn(Optional.of(customer));
+        when(tourRepository.findById(100L)).thenReturn(Optional.of(domesticTour));
+        when(tourScheduleRepository.findById(500L)).thenReturn(Optional.of(openSchedule));
+        when(visaRequirementRepository.existsByTourId(100L)).thenReturn(false);
+        when(bookingRepository.save(any(Booking.class))).thenAnswer(inv -> {
+            Booking b = inv.getArgument(0);
+            if (b.getId() == null) b.setId(601L);
+            return b;
+        });
+
+        BookingResponse resp = bookingService.createBooking(req, "cust@test.com");
+
+        // P0-02: Luôn ép PENDING; total = 2*3,000,000 + 1*950,000 (nội địa) = 6,950,000; cọc 30% = 2,085,000
+        assertEquals(BookingStatus.PENDING, resp.getStatus());
+        assertEquals(0, new BigDecimal("6950000").compareTo(resp.getTotalPrice()));
+        assertEquals(0, new BigDecimal("2085000").compareTo(resp.getDepositAmount()));
+        assertEquals(1, resp.getSingleRoomCount());
+        assertNotNull(resp.getHoldExpiresAt());
+        assertEquals(2, openSchedule.getBookedSingleRooms());
+
+        // P1-10 (PA 2): Quỹ phòng đơn đã đạt 2/2 -> đặt thêm phòng đơn phải bị chặn
+        BookingCreateRequest overQuotaReq = new BookingCreateRequest();
+        overQuotaReq.setTourId(100L);
+        overQuotaReq.setTourScheduleId(500L);
+        overQuotaReq.setNumberOfAdults(1);
+        overQuotaReq.setDepartureDate(openSchedule.getStartDate());
+        overQuotaReq.setSingleRoomSurcharge(true);
+        overQuotaReq.setSingleRoomCount(1);
+
+        assertThrows(BadRequestException.class, () -> bookingService.createBooking(overQuotaReq, "cust@test.com"));
     }
 
     @Test

@@ -10,6 +10,9 @@ import java.util.List;
 public interface TourService {
     List<TourResponse> getAllActiveTours();
     TourResponse getTourById(Long id);
+    default TourResponse getTourById(Long id, String viewerEmail) {
+        return getTourById(id);
+    }
     TourResponse createTour(TourCreateRequest request, String vendorEmail);
     TourResponse updateTour(Long id, TourCreateRequest request, String vendorEmail);
     List<TourResponse> getToursByVendor(String vendorEmail);

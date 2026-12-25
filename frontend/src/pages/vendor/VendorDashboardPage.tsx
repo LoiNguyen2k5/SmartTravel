@@ -601,10 +601,11 @@ export const VendorDashboardPage: React.FC = () => {
         <ChevronRight className="h-5 w-5 text-[#0D9488] group-hover:translate-x-1 transition-transform" />
       </Link>
 
-      {/* AI Customer Sentiment Analysis Modal for Vendor */}
+      {/* AI Customer Sentiment Analysis Modal for Vendor (P1-05: chỉ phân tích review thuộc tour của Vendor này) */}
       <AdminSentimentModal
         isOpen={showSentimentModal}
         onClose={() => setShowSentimentModal(false)}
+        allowedTourIds={tours.map((t) => t.id)}
         tourTitle="Tất Cả Tour Của Đại Lý Bạn"
         role="VENDOR"
       />

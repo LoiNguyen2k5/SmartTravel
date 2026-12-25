@@ -296,7 +296,7 @@ export const HomePage: React.FC = () => {
                 name: 'Miền Tây',
                 visits: 642,
                 region: 'ĐB. Sông Cửu Long',
-                img: '/images/tours/tour-5-mien-tay-6-tinh/Tour-Du-Lịch-Mỹ-Tho-Bến-Tre-Cần-Thơ-Cà-Mau-Đất-Mũi.jpg',
+                img: '/images/tours/tour-5-mien-tay-6-tinh/tour-mien-tay-6-tinh.jpg',
                 target: 'Miền Tây',
               },
               {

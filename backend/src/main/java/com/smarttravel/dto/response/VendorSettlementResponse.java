@@ -22,6 +22,8 @@ public class VendorSettlementResponse {
     private BigDecimal totalGrossRevenue;
     private Double commissionRate;
     private BigDecimal platformFee;
+    private Double gatewayFeeRate;
+    private BigDecimal gatewayFee;
     private BigDecimal netPayout;
     private String settlementStatus; // "PENDING", "SETTLED"
 }

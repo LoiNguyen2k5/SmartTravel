@@ -14,6 +14,7 @@ import {
   ArrowDownRight
 } from 'lucide-react';
 import { adminService } from '../../services/adminService';
+import { useRefetchOnFocus } from '../../hooks/useRefetchOnFocus';
 import { PaymentRecord, VendorSettlement } from '../../types/admin';
 import { formatCurrency, formatDate } from '../../utils/formatters';
 
@@ -41,16 +42,27 @@ export const TransactionSettlementPage: React.FC = () => {
       if (paymentsRes.data) setPayments(paymentsRes.data);
       if (settlementsRes.data) {
         const mergedSettlements = settlementsRes.data.map(s => {
+          // P0-05: Ưu tiên số liệu Single Source of Truth từ Backend (10% hoa hồng + 1.5% phí cổng -> 88.5% thực nhận)
           const totalGross = Number(s.totalGrossRevenue) || 0;
-          const commRate = s.commissionRate || 10;
-          const platformFee = Math.round(totalGross * (commRate / 100));
-          const gatewayFee = Math.round(totalGross * 0.015);
-          const netPayout = totalGross - platformFee - gatewayFee;
+          const commRate = s.commissionRate ?? 10;
+          const gwRate = s.gatewayFeeRate ?? 1.5;
+          const platformFee = s.platformFee !== undefined && s.platformFee !== null
+            ? Number(s.platformFee)
+            : Math.round(totalGross * (commRate / 100));
+          const gatewayFee = s.gatewayFee !== undefined && s.gatewayFee !== null
+            ? Number(s.gatewayFee)
+            : Math.round(totalGross * (gwRate / 100));
+          const netPayout = s.netPayout !== undefined && s.netPayout !== null
+            ? Number(s.netPayout)
+            : Math.max(0, totalGross - platformFee - gatewayFee);
 
           return {
             ...s,
             totalGrossRevenue: totalGross,
+            commissionRate: commRate,
             platformFee,
+            gatewayFeeRate: gwRate,
+            gatewayFee,
             netPayout,
             settlementStatus: s.settlementStatus || 'PENDING'
           };
@@ -67,6 +79,10 @@ export const TransactionSettlementPage: React.FC = () => {
   useEffect(() => {
     fetchData();
   }, []);
+
+  useRefetchOnFocus(() => {
+    void fetchData();
+  }, 3000);
 
   const totalGrossRevenue = settlements.reduce((sum, s) => sum + (Number(s.totalGrossRevenue) || 0), 0);
   const totalPlatformFees = settlements.reduce((sum, s) => sum + (Number(s.platformFee) || 0), 0);

@@ -17,6 +17,7 @@ import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
@@ -203,10 +204,32 @@ public class VoucherServiceImpl implements VoucherService {
     @Transactional
     public void incrementUsedCount(String code) {
         if (code == null || code.trim().isEmpty()) return;
-        voucherRepository.findByCodeIgnoreCase(code.trim()).ifPresent(v -> {
+        String trimmed = code.trim();
+        Optional<Voucher> opt = voucherRepository.findByCodeIgnoreCaseForUpdate(trimmed);
+        if (opt == null || opt.isEmpty()) {
+            opt = voucherRepository.findByCodeIgnoreCase(trimmed);
+        }
+        opt.ifPresent(v -> {
             v.setUsedCount((v.getUsedCount() != null ? v.getUsedCount() : 0) + 1);
             voucherRepository.save(v);
             log.info("Incremented usedCount for voucher: {}", v.getCode());
+        });
+    }
+
+    @Override
+    @Transactional
+    public void decrementUsedCount(String code) {
+        if (code == null || code.trim().isEmpty()) return;
+        String trimmed = code.trim();
+        Optional<Voucher> opt = voucherRepository.findByCodeIgnoreCaseForUpdate(trimmed);
+        if (opt == null || opt.isEmpty()) {
+            opt = voucherRepository.findByCodeIgnoreCase(trimmed);
+        }
+        opt.ifPresent(v -> {
+            int cur = v.getUsedCount() != null ? v.getUsedCount() : 0;
+            v.setUsedCount(Math.max(0, cur - 1));
+            voucherRepository.save(v);
+            log.info("Decremented usedCount for voucher: {}", v.getCode());
         });
     }
 

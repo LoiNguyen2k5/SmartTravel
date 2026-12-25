@@ -83,6 +83,8 @@ export const CheckoutPage: React.FC = () => {
 
   const singleRoomRequired = Boolean(stateData.singleRoomRequired);
 
+  const singleRoomCount = singleRoomRequired ? Math.max(1, Number(stateData.singleRoomCount || adults)) : 0;
+
   const singleRoomSurchargeAmount = Number(stateData.singleRoomSurchargeAmount || 0);
 
   const roomAllocation = stateData.roomAllocation || (adults === 1 ? 'Ghép phòng đôi tiêu chuẩn 2 người cùng giới tính' : `${Math.floor((adults + children) / 2)} Phòng đôi tiêu chuẩn (2 khách/phòng)`);
@@ -378,6 +380,7 @@ export const CheckoutPage: React.FC = () => {
       contactPhone: contactPhone.trim(),
       note: note.trim(),
       singleRoomRequired,
+      singleRoomCount,
       singleRoomSurchargeAmount,
     });
 
@@ -408,9 +411,8 @@ export const CheckoutPage: React.FC = () => {
       bookingCode: code,
       status: 'PENDING',
       isDeposit: paymentOption === 'DEPOSIT',
-      depositAmount: paymentOption === 'DEPOSIT' ? finalPayAmount : undefined,
       singleRoomSurcharge: singleRoomRequired,
-      singleRoomSurchargeAmount: singleRoomSurchargeAmount,
+      singleRoomCount: singleRoomCount,
       roomAllocation: roomAllocation,
       visaOptIn: optedInVisa,
     });
@@ -1262,7 +1264,7 @@ export const CheckoutPage: React.FC = () => {
 
                     <div className="flex justify-between text-amber-700 font-semibold">
 
-                      <span>Phụ thu phòng đơn ({adults} phòng):</span>
+                      <span>Phụ thu phòng đơn ({singleRoomCount} phòng):</span>
 
                       <span>+{formatCurrency(singleRoomSurchargeAmount)}</span>
 

@@ -124,8 +124,10 @@ export const TourDetailPage: React.FC = () => {
   const [selectedDay, setSelectedDay] = useState<number>(1);
   const [isPolicyExpanded, setIsPolicyExpanded] = useState<boolean>(false);
 
-  // Single room surcharge selection & Room Allocation
+  // Single room surcharge selection & Room Allocation (P1-10 PA 2: Quota + số phòng đơn linh hoạt)
   const [singleRoomRequired, setSingleRoomRequired] = useState<boolean>(false);
+  const [singleRoomCount, setSingleRoomCount] = useState<number>(1);
+  const [recommendedTours, setRecommendedTours] = useState<Tour[]>([]);
 
   // Synchronized schedules state from tourScheduleService
   const [schedulesWithDynamicSeats, setSchedulesWithDynamicSeats] = useState<Array<{
@@ -138,6 +140,8 @@ export const TourDetailPage: React.FC = () => {
     bookedCount: number;
     maxParticipants: number;
     minParticipants: number;
+    maxSingleRooms: number;
+    bookedSingleRooms: number;
     note: string;
     status: TourScheduleStatus;
     reason: string;
@@ -161,6 +165,8 @@ export const TourDetailPage: React.FC = () => {
         bookedCount: s.bookedCount,
         maxParticipants: s.maxParticipants,
         minParticipants: s.minParticipants || 10,
+        maxSingleRooms: s.maxSingleRooms ?? 4,
+        bookedSingleRooms: s.bookedSingleRooms ?? 0,
         note: s.note || 'Lịch mở bán',
         status: computed.status,
         reason: computed.reason,
@@ -217,6 +223,8 @@ export const TourDetailPage: React.FC = () => {
     bookedCount: 0,
     maxParticipants: 40,
     minParticipants: 10,
+    maxSingleRooms: 4,
+    bookedSingleRooms: 0,
     note: 'Đã hết hạn',
     status: 'COMPLETED' as const,
     reason: 'Đã hết đợt khởi hành',
@@ -392,19 +400,62 @@ export const TourDetailPage: React.FC = () => {
     }
   };
 
+  const remainingSingleRooms = Math.max(0, (selectedSchedule.maxSingleRooms ?? 4) - (selectedSchedule.bookedSingleRooms ?? 0));
+  const maxSelectableSingleRooms = Math.min(adults, remainingSingleRooms);
+  const effectiveSingleRoomCount = singleRoomRequired && maxSelectableSingleRooms > 0
+    ? Math.max(1, Math.min(singleRoomCount, maxSelectableSingleRooms))
+    : 0;
+
+  useEffect(() => {
+    if (remainingSingleRooms === 0 && singleRoomRequired) {
+      setSingleRoomRequired(false);
+    } else if (singleRoomRequired && singleRoomCount > maxSelectableSingleRooms && maxSelectableSingleRooms > 0) {
+      setSingleRoomCount(maxSelectableSingleRooms);
+    }
+  }, [remainingSingleRooms, maxSelectableSingleRooms, singleRoomRequired, singleRoomCount]);
+
+  // P2-01: Nạp danh sách tour gợi ý thật từ DB (cùng danh mục, loại trừ tour hiện tại)
+  useEffect(() => {
+    if (!tour?.id) return;
+    let cancelled = false;
+    tourService.getAllTours()
+      .then((res) => {
+        if (cancelled || !res?.data) return;
+        const others = res.data.filter((t) => t.id !== tour.id && (t.status === 'ACTIVE' || !t.status));
+        const sameCat = others.filter((t) => t.category === tour.category);
+        const picked = (sameCat.length >= 3 ? sameCat : [...sameCat, ...others.filter((t) => t.category !== tour.category)]).slice(0, 3);
+        setRecommendedTours(picked);
+      })
+      .catch(() => {
+        if (!cancelled) setRecommendedTours([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tour?.id, tour?.category]);
+
   const singleRoomSurchargeUnit = tour?.singleRoomSurcharge || (tour?.category === 'NUOC_NGOAI' ? 3500000 : 950000);
-  const singleRoomSurchargeTotal = singleRoomRequired ? singleRoomSurchargeUnit * Math.max(1, adults) : 0;
+  const singleRoomSurchargeTotal = effectiveSingleRoomCount > 0 ? singleRoomSurchargeUnit * effectiveSingleRoomCount : 0;
 
   useEffect(() => {
     if (voucherDiscount > 0) {
       setVoucherDiscount(0);
       setVoucherMsg({ text: 'Số lượng khách hoặc phòng đơn vừa thay đổi, vui lòng bấm "Áp dụng" lại mã giảm giá.', type: 'error' });
     }
-  }, [adults, children, singleRoomRequired]);
+  }, [adults, children, singleRoomRequired, singleRoomCount]);
 
   const getRoomAllocationText = () => {
-    if (singleRoomRequired) {
-      return `${adults} Phòng Đơn riêng biệt (01 người/phòng - Có phụ thu phòng đơn)`;
+    if (effectiveSingleRoomCount > 0) {
+      const remainingAdults = adults - effectiveSingleRoomCount;
+      if (remainingAdults <= 0 && children === 0) {
+        return `${effectiveSingleRoomCount} Phòng Đơn riêng biệt (01 người/phòng - Có phụ thu phòng đơn)`;
+      }
+      const doubleRooms = Math.floor((remainingAdults + children) / 2);
+      const leftover = (remainingAdults + children) % 2;
+      const parts = [`${effectiveSingleRoomCount} Phòng Đơn riêng biệt`];
+      if (doubleRooms > 0) parts.push(`${doubleRooms} Phòng Đôi tiêu chuẩn`);
+      if (leftover > 0) parts.push('1 suất ghép phòng đôi');
+      return parts.join(' + ');
     }
     if (adults === 1 && children === 0) {
       return '01 Khách ghép phòng đôi tiêu chuẩn 2 người (Twin/Double) cùng giới tính';
@@ -476,7 +527,8 @@ export const TourDetailPage: React.FC = () => {
         scheduleNote: selectedSchedule.note,
         availableSeats: selectedSchedule.seats,
         // Dữ liệu phụ thu phòng đơn & Phân bổ phòng
-        singleRoomRequired,
+        singleRoomRequired: effectiveSingleRoomCount > 0,
+        singleRoomCount: effectiveSingleRoomCount,
         singleRoomSurchargeAmount: singleRoomSurchargeTotal,
         singleRoomUnitSurcharge: singleRoomSurchargeUnit,
         roomAllocation: getRoomAllocationText(),
@@ -1380,48 +1432,39 @@ export const TourDetailPage: React.FC = () => {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#E6E1DA] font-bold text-[#334155] text-xs">
-                          <tr>
-                            <td className="p-2.5 border-r border-[#CBD5E1]">10, 15, 24, 29/05</td>
-                            <td className="p-2.5 border-r border-[#CBD5E1]">16.490.000</td>
-                            <td className="p-2.5 border-r border-[#CBD5E1]">14.850.000</td>
-                            <td className="p-2.5">4.990.000</td>
-                          </tr>
-                          <tr>
-                            <td className="p-2.5 border-r border-[#CBD5E1]">07, 12, 21, 26/06</td>
-                            <td className="p-2.5 border-r border-[#CBD5E1]">16.990.000</td>
-                            <td className="p-2.5 border-r border-[#CBD5E1]">15.390.000</td>
-                            <td className="p-2.5">5.190.000</td>
-                          </tr>
-                          <tr>
-                            <td className="p-2.5 border-r border-[#CBD5E1]">05, 10, 19, 24/07</td>
-                            <td className="p-2.5 border-r border-[#CBD5E1]">16.990.000</td>
-                            <td className="p-2.5 border-r border-[#CBD5E1]">15.390.000</td>
-                            <td className="p-2.5">5.190.000</td>
-                          </tr>
-                          <tr>
-                            <td className="p-2.5 border-r border-[#CBD5E1]">02, 07, 16, 21/08</td>
-                            <td className="p-2.5 border-r border-[#CBD5E1]">16.490.000</td>
-                            <td className="p-2.5 border-r border-[#CBD5E1]">14.850.000</td>
-                            <td className="p-2.5">4.990.000</td>
-                          </tr>
-                          <tr className="bg-sky-500/10 font-black text-[#0F172A]">
-                            <td className="p-2.5 border-r border-[#CBD5E1] text-[#0B3B49]">30/08</td>
-                            <td className="p-2.5 border-r border-[#CBD5E1] text-[#D95D39]">17.990.000</td>
-                            <td className="p-2.5 border-r border-[#CBD5E1]">16.190.000</td>
-                            <td className="p-2.5">5.490.000</td>
-                          </tr>
-                          <tr>
-                            <td className="p-2.5 border-r border-[#CBD5E1]">04, 13, 18, 27/09</td>
-                            <td className="p-2.5 border-r border-[#CBD5E1]">16.490.000</td>
-                            <td className="p-2.5 border-r border-[#CBD5E1]">14.850.000</td>
-                            <td className="p-2.5">4.990.000</td>
-                          </tr>
-                          <tr>
-                            <td className="p-2.5 border-r border-[#CBD5E1]">02, 11, 16, 25/10</td>
-                            <td className="p-2.5 border-r border-[#CBD5E1]">16.490.000</td>
-                            <td className="p-2.5 border-r border-[#CBD5E1]">14.850.000</td>
-                            <td className="p-2.5">4.990.000</td>
-                          </tr>
+                          {(schedulesWithDynamicSeats.length > 0
+                            ? schedulesWithDynamicSeats.filter((s) => s.isBookable).slice(0, 6)
+                            : []
+                          ).map((sch) => (
+                            <tr key={sch.id} className="hover:bg-[#FAF8F5]">
+                              <td className="p-2.5 border-r border-[#CBD5E1] text-[#0B3B49]">
+                                {sch.startDate}
+                              </td>
+                              <td className="p-2.5 border-r border-[#CBD5E1] text-[#D95D39]">
+                                {tour.price.toLocaleString('vi-VN')}
+                              </td>
+                              <td className="p-2.5 border-r border-[#CBD5E1]">
+                                {childPriceVal.toLocaleString('vi-VN')}
+                              </td>
+                              <td className="p-2.5">
+                                {Math.round(tour.price * 0.3).toLocaleString('vi-VN')}
+                              </td>
+                            </tr>
+                          ))}
+                          {schedulesWithDynamicSeats.filter((s) => s.isBookable).length === 0 && (
+                            <tr>
+                              <td className="p-2.5 border-r border-[#CBD5E1] text-[#0B3B49]">Khởi hành định kỳ</td>
+                              <td className="p-2.5 border-r border-[#CBD5E1] text-[#D95D39]">
+                                {tour.price.toLocaleString('vi-VN')}
+                              </td>
+                              <td className="p-2.5 border-r border-[#CBD5E1]">
+                                {childPriceVal.toLocaleString('vi-VN')}
+                              </td>
+                              <td className="p-2.5">
+                                {Math.round(tour.price * 0.3).toLocaleString('vi-VN')}
+                              </td>
+                            </tr>
+                          )}
                         </tbody>
                         <tfoot>
                           <tr className="border-t border-[#CBD5E1] bg-[#FAF8F5] font-bold text-[#475569] text-xs">
@@ -1922,25 +1965,57 @@ export const TourDetailPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* SINGLE ROOM SURCHARGE & ROOM ALLOCATION DETAILS */}
+              {/* SINGLE ROOM SURCHARGE & ROOM ALLOCATION DETAILS (P1-10 PA 2) */}
               <div className="space-y-3 pt-3 border-t border-[#E6E1DA]">
                 <div className="flex items-start justify-between gap-2 text-xs">
-                  <label className="font-bold text-[#334155] flex items-start gap-2 cursor-pointer select-none">
+                  <label className={`font-bold text-[#334155] flex items-start gap-2 select-none ${remainingSingleRooms === 0 ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}>
                     <input
                       type="checkbox"
-                      checked={singleRoomRequired}
-                      onChange={(e) => setSingleRoomRequired(e.target.checked)}
-                      className="h-4 w-4 mt-0.5 rounded border-[#CBD5E1] bg-white text-sky-500 focus:ring-sky-400 cursor-pointer"
+                      disabled={remainingSingleRooms === 0}
+                      checked={singleRoomRequired && remainingSingleRooms > 0}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setSingleRoomRequired(checked);
+                        if (checked) {
+                          setSingleRoomCount(Math.min(adults % 2 === 1 ? 1 : 1, Math.max(1, maxSelectableSingleRooms)));
+                        }
+                      }}
+                      className="h-4 w-4 mt-0.5 rounded border-[#CBD5E1] bg-white text-sky-500 focus:ring-sky-400 cursor-pointer disabled:cursor-not-allowed"
                     />
                     <div>
                       <span className="block text-[#0F172A]">Yêu cầu phòng đơn riêng biệt</span>
-                      <span className="block text-[10px] text-[#526071] font-normal">Không ghép phòng với khách lẻ khác</span>
+                      <span className="block text-[10px] text-[#526071] font-normal">
+                        {remainingSingleRooms > 0
+                          ? `Quỹ phòng đơn đợt này còn ${remainingSingleRooms}/${selectedSchedule.maxSingleRooms ?? 4} phòng`
+                          : 'Đợt này đã hết phòng đơn riêng — chỉ hỗ trợ ghép phòng'}
+                      </span>
                     </div>
                   </label>
                   <span className="text-[11px] font-extrabold text-amber-700 whitespace-nowrap">
-                    +{singleRoomSurchargeUnit.toLocaleString('vi-VN')} đ/khách
+                    +{singleRoomSurchargeUnit.toLocaleString('vi-VN')} đ/phòng
                   </span>
                 </div>
+
+                {singleRoomRequired && maxSelectableSingleRooms > 1 && (
+                  <div className="flex items-center justify-between text-xs bg-amber-50/70 border border-amber-200 rounded-xl px-3 py-2">
+                    <span className="font-bold text-amber-900">Số phòng đơn cần đặt:</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSingleRoomCount(Math.max(1, effectiveSingleRoomCount - 1))}
+                        className="h-7 w-7 rounded-lg bg-white border border-amber-300 text-amber-900 font-bold hover:bg-amber-100 cursor-pointer"
+                      >-</button>
+                      <span className="font-extrabold text-xs w-14 text-center text-amber-900">
+                        {effectiveSingleRoomCount} / {maxSelectableSingleRooms}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSingleRoomCount(Math.min(maxSelectableSingleRooms, effectiveSingleRoomCount + 1))}
+                        className="h-7 w-7 rounded-lg bg-white border border-amber-300 text-amber-900 font-bold hover:bg-amber-100 cursor-pointer"
+                      >+</button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Clear Room Allocation Display */}
                 <div className="rounded-xl bg-[#FAF8F5] border border-[#E6E1DA] p-3 space-y-1.5 text-xs">
@@ -1954,9 +2029,9 @@ export const TourDetailPage: React.FC = () => {
                     Phân bổ: {getRoomAllocationText()}
                   </div>
                   <p className="text-[10px] text-[#526071] italic leading-snug">
-                    {singleRoomRequired 
-                      ? '✓ Đã kích hoạt phụ thu phòng riêng. Quý khách được bố trí phòng đơn 1 giường tiêu chuẩn 3-4 sao.' 
-                      : 'ℹ️ Khách đi 1 mình mặc định ghép phòng Twin (2 giường đơn) với khách cùng giới tính. Quý khách có thể tick ô trên nếu muốn ở phòng riêng.'}
+                    {effectiveSingleRoomCount > 0
+                      ? `✓ Đã chọn ${effectiveSingleRoomCount} phòng đơn riêng (1 khách = 1 chỗ vận chuyển trên xe/máy bay; phòng đơn được bố trí theo quỹ phòng khách sạn của đợt).`
+                      : 'ℹ️ Số chỗ là suất vận chuyển (1 khách = 1 ghế). Khách đi lẻ mặc định ghép phòng Twin cùng giới tính hoặc tick chọn phòng đơn nếu đợt còn quỹ phòng.'}
                   </p>
                 </div>
               </div>
@@ -2086,42 +2161,18 @@ export const TourDetailPage: React.FC = () => {
           </div>
 
           <div id="recommended-carousel" className="flex md:grid md:grid-cols-3 gap-4 md:gap-6 overflow-x-auto snap-x snap-mandatory pb-4 scrollbar-none">
-            {[
-              {
-                id: 2,
-                title: 'TOUR KHÁM PHÁ THƯỢNG HẢI - TÂY SÁCH Ô TRẤN 4 NGÀY 4 ĐÊM NOSHOPPING',
-                price: 18990000,
-                departure: 'Đang cập nhật',
-                duration: '4 ngày 4 đêm',
-                remaining: 40,
-                views: 165,
-                img: 'https://images.unsplash.com/photo-1548013146-72479768bada?auto=format&fit=crop&w=800&q=80',
-              },
-              {
-                id: 3,
-                title: 'TOUR TẾT: DU LỊCH KHÁM PHÁ HÀNG CHÂU - Ô TRẤN - THƯỢNG HẢI - TÔ CHÂU - TRUNG QUỐC - 6 NGÀY 6 ĐÊM',
-                price: 25990000,
-                departure: 'Đang cập nhật',
-                duration: '6 ngày 6 đêm',
-                remaining: 40,
-                views: 1238,
-                img: 'https://images.unsplash.com/photo-1508804185872-d7badad00f7d?auto=format&fit=crop&w=800&q=80',
-              },
-              {
-                id: 4,
-                title: 'TOUR TẾT: DU LỊCH KHÁM PHÁ TRUNG QUỐC - 7 NGÀY 7 ĐÊM',
-                price: 27990000,
-                departure: 'Đang cập nhật',
-                duration: '7 ngày 7 đêm',
-                remaining: 40,
-                views: 843,
-                img: 'https://images.unsplash.com/photo-1528127269322-539801943592?auto=format&fit=crop&w=800&q=80',
-              },
-            ].map((rec) => (
+            {recommendedTours.map((rec) => {
+              const mockFallback = MOCK_TOURS.find((m) => m.id === rec.id);
+              const recImg = rec.thumbnailUrl && !rec.thumbnailUrl.includes('unsplash.com')
+                ? rec.thumbnailUrl
+                : (mockFallback?.thumbnailUrl || rec.thumbnailUrl || '/images/tours/tour-6-da-lat-4n3d/dnt-da-lat.jpg');
+              const recDep = tourScheduleService.getTourDepartureDateDisplay(rec.id, rec.category);
+              const recSeats = tourScheduleService.getTourAvailableSeats(rec.id, rec.remainingSeats, rec.category);
+              return (
               <div key={rec.id} className="min-w-[84vw] sm:min-w-[320px] md:min-w-0 snap-start bg-white backdrop-blur-md rounded-2xl border border-[#E6E1DA] hover:border-sky-500/40 overflow-hidden shadow-xl hover:-translate-y-1 transition duration-300 flex flex-col justify-between group">
                 <div>
                   <div className="h-48 overflow-hidden relative bg-white">
-                    <img src={rec.img} alt={rec.title} className="w-full h-full object-cover group-hover:scale-105 transition duration-500" />
+                    <img src={recImg} alt={rec.title} className="w-full h-full object-cover group-hover:scale-105 transition duration-500" />
                   </div>
 
                   <div className="p-4 space-y-3">
@@ -2130,19 +2181,19 @@ export const TourDetailPage: React.FC = () => {
                     </h4>
 
                     <div className="flex items-center justify-between text-[11px] text-[#526071] font-medium">
-                      <span>👁 Lượt xem: {rec.views}</span>
-                      <span>★ Đánh giá: 0/5</span>
-                      <span>📌 Đặt chỗ: 0</span>
+                      <span>👁 Lượt xem: {rec.viewCount || 100}</span>
+                      <span>★ Đánh giá: {rec.averageRating ? rec.averageRating.toFixed(1) : '5.0'}/5</span>
+                      <span>📌 {rec.totalReviews || 0} nhận xét</span>
                     </div>
 
                     <div className="space-y-1 text-xs text-[#475569] pt-1">
                       <div className="flex items-center gap-1.5">
                         <Calendar className="h-3.5 w-3.5 text-[#0D9488]" />
-                        <span>Khởi hành: <strong className="text-[#0F172A]">{rec.departure}</strong></span>
+                        <span>Khởi hành: <strong className="text-[#0F172A]">{recDep}</strong></span>
                       </div>
                       <div className="flex items-center gap-1.5">
                         <Clock className="h-3.5 w-3.5 text-[#0D9488]" />
-                        <span>Thời gian: <strong className="text-[#0F172A]">{rec.duration}</strong></span>
+                        <span>Thời gian: <strong className="text-[#0F172A]">{rec.durationDays} ngày {rec.durationNights} đêm</strong></span>
                       </div>
                     </div>
 
@@ -2152,7 +2203,7 @@ export const TourDetailPage: React.FC = () => {
                         {rec.price.toLocaleString('vi-VN')} đ <span className="text-[11px] font-normal text-[#526071]">/ Khách</span>
                       </div>
                       <div className="text-[11px] text-[#526071] font-medium mt-1">
-                        Còn lại <strong className="text-[#0F172A]">{rec.remaining}</strong> chỗ
+                        Còn lại <strong className="text-[#0F172A]">{recSeats}</strong> chỗ
                       </div>
                     </div>
                   </div>
@@ -2170,7 +2221,8 @@ export const TourDetailPage: React.FC = () => {
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
 

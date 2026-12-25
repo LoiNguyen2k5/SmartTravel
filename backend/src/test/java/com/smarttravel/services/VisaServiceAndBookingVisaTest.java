@@ -183,11 +183,6 @@ class VisaServiceAndBookingVisaTest {
             b.setId(500L);
             return b;
         });
-        when(visaApplicationRepository.save(any(VisaApplication.class))).thenAnswer(inv -> {
-            VisaApplication a = inv.getArgument(0);
-            a.setId(900L);
-            return a;
-        });
 
         BookingResponse resp = bookingService.createBooking(validReq, "custA@test.com");
 
@@ -199,6 +194,27 @@ class VisaServiceAndBookingVisaTest {
         assertTrue(resp.getRequiresVisa());
         assertTrue(resp.getVisaOptIn());
 
+        // P1-11: Đơn PENDING chưa thanh toán KHÔNG tự sinh hồ sơ Visa ngay
+        verify(visaApplicationRepository, never()).save(any(VisaApplication.class));
+
+        // Chỉ khởi tạo hồ sơ Visa khi đơn đã đặt cọc (DEPOSITED) hoặc thanh toán (PAID)
+        Booking pendingBooking = Booking.builder()
+                .bookingCode("BK-PEND-V").user(customerA).tour(japanTour)
+                .status(BookingStatus.PENDING).visaOptIn(true).build();
+        pendingBooking.setId(500L);
+        when(bookingRepository.findById(500L)).thenReturn(Optional.of(pendingBooking));
+        assertThrows(BadRequestException.class, () -> visaService.createOrGetApplication(500L, "custA@test.com"));
+
+        pendingBooking.setStatus(BookingStatus.DEPOSITED);
+        when(visaApplicationRepository.findByBookingId(500L)).thenReturn(Optional.empty());
+        when(visaApplicationRepository.save(any(VisaApplication.class))).thenAnswer(inv -> {
+            VisaApplication a = inv.getArgument(0);
+            a.setId(900L);
+            return a;
+        });
+
+        VisaApplicationResponseDto createdApp = visaService.createOrGetApplication(500L, "custA@test.com");
+        assertEquals(VisaApplicationStatus.PENDING_DOCS, createdApp.getStatus());
         ArgumentCaptor<VisaApplication> appCaptor = ArgumentCaptor.forClass(VisaApplication.class);
         verify(visaApplicationRepository).save(appCaptor.capture());
         assertEquals(VisaApplicationStatus.PENDING_DOCS, appCaptor.getValue().getStatus());
@@ -215,6 +231,7 @@ class VisaServiceAndBookingVisaTest {
                 .contactName("Khách A")
                 .contactEmail("custA@test.com")
                 .totalPrice(new BigDecimal("21000000"))
+                .status(BookingStatus.PAID)
                 .build();
         booking.setId(500L);
 
@@ -305,5 +322,8 @@ class VisaServiceAndBookingVisaTest {
         assertFalse(Files.exists(physicalFile));
         assertTrue(savedDoc.getFilePurged());
         assertNull(savedDoc.getStoredFilePath());
+        // P0-06: Vendor không được xóa mẫu Visa chung toàn hệ thống (vendor == null)
+        when(visaTemplateRepository.findById(1L)).thenReturn(Optional.of(japanTemplate));
+        assertThrows(ForbiddenException.class, () -> visaService.deleteTemplate(1L, "vendorA@test.com"));
     }
 }

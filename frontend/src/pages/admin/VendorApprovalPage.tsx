@@ -20,6 +20,7 @@ import {
 import { vendorApplicationService } from '../../services/vendorApplicationService';
 import { VendorApplicationResponse, VendorApplicationStatus } from '../../types/vendorApplication';
 import { formatDate } from '../../utils/formatters';
+import { useRefetchOnFocus } from '../../hooks/useRefetchOnFocus';
 
 export const VendorApprovalPage: React.FC = () => {
   const [applications, setApplications] = useState<VendorApplicationResponse[]>([]);
@@ -60,6 +61,10 @@ export const VendorApprovalPage: React.FC = () => {
     window.addEventListener('smarttravel_vendor_apps_updated', handleUpdate);
     return () => window.removeEventListener('smarttravel_vendor_apps_updated', handleUpdate);
   }, []);
+
+  useRefetchOnFocus(() => {
+    void fetchApplications();
+  }, 3000);
 
   // Filtered List
   const filteredApps = applications.filter((app) => {

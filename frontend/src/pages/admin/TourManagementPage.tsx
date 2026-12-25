@@ -16,6 +16,7 @@ import { adminService } from '../../services/adminService';
 import { Tour, TourStatus } from '../../types/tour';
 import { formatCurrency } from '../../utils/formatters';
 import { AdminSentimentModal } from '../../components/admin/AdminSentimentModal';
+import { useRefetchOnFocus } from '../../hooks/useRefetchOnFocus';
 
 export const TourManagementPage: React.FC = () => {
   const [tours, setTours] = useState<Tour[]>([]);
@@ -50,6 +51,10 @@ export const TourManagementPage: React.FC = () => {
   useEffect(() => {
     fetchTours();
   }, []);
+
+  useRefetchOnFocus(() => {
+    void fetchTours();
+  }, 3000);
 
   const handleModerate = async (tourId: number, status: TourStatus, reason?: string) => {
     try {

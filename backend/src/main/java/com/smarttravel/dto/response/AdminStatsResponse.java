@@ -27,6 +27,9 @@ public class AdminStatsResponse {
     private BigDecimal totalGrossRevenue;
     private BigDecimal totalPlatformCommission;
     private Double defaultCommissionRate;
+    private BigDecimal totalGatewayFee;
+    private Double defaultGatewayFeeRate;
+    private BigDecimal totalNetVendorPayout;
 
     // Monthly revenue trend (e.g., {"2026-01": 15000000, "2026-02": 25000000})
     private Map<String, BigDecimal> monthlyRevenue;

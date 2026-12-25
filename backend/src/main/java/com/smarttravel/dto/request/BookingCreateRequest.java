@@ -31,6 +31,7 @@ public class BookingCreateRequest {
     private String contactPhone;
     private String note;
     private Boolean singleRoomSurcharge = false;
+    private Integer singleRoomCount;
     private BigDecimal singleRoomSurchargeAmount = BigDecimal.ZERO;
     private String roomAllocation;
     private String bookingCode;

@@ -28,23 +28,41 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
   useEffect(() => {
-    const initAuth = async () => {
-      if (token) {
-        try {
-          const res = await authService.getCurrentUser();
-          if (res.success && res.data) {
-            setUser(res.data);
-            localStorage.setItem('user', JSON.stringify(res.data));
-          }
-        } catch (error) {
-          console.error('Không thể xác thực người dùng từ token:', error);
-          logout();
-        }
+    const refreshUser = async (silent = false) => {
+      if (!token) {
+        if (!silent) setIsLoading(false);
+        return;
       }
-      setIsLoading(false);
+      try {
+        const res = await authService.getCurrentUser();
+        if (res.success && res.data) {
+          setUser(res.data);
+          localStorage.setItem('user', JSON.stringify(res.data));
+        }
+      } catch (error) {
+        console.error('Không thể xác thực người dùng từ token:', error);
+        if (!silent) logout();
+      } finally {
+        if (!silent) setIsLoading(false);
+      }
     };
 
-    initAuth();
+    void refreshUser(false);
+
+    // P1-15: Tự động làm mới vai trò/hồ sơ (VD: vừa được Admin duyệt ROLE_VENDOR) khi quay lại tab
+    let lastRefresh = Date.now();
+    const handleFocusRefresh = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (Date.now() - lastRefresh < 3000) return;
+      lastRefresh = Date.now();
+      void refreshUser(true);
+    };
+    window.addEventListener('focus', handleFocusRefresh);
+    document.addEventListener('visibilitychange', handleFocusRefresh);
+    return () => {
+      window.removeEventListener('focus', handleFocusRefresh);
+      document.removeEventListener('visibilitychange', handleFocusRefresh);
+    };
   }, [token]);
 
   const login = async (credentials: LoginRequest) => {

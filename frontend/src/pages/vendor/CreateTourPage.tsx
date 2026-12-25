@@ -109,6 +109,25 @@ export const CreateTourPage: React.FC = () => {
     if (aiData.suggestedPrice) setPrice(aiData.suggestedPrice);
     if (aiData.suggestedChildPrice) setChildPrice(aiData.suggestedChildPrice);
     if (aiData.description) setDescription(aiData.description);
+    // P1-08: Áp dụng đủ toàn bộ 9 trường AI sinh ra (bao gồm dịch vụ, chính sách hủy và lịch trình từng ngày)
+    if (aiData.includedServices) setIncludedServices(aiData.includedServices);
+    if (aiData.excludedServices) setExcludedServices(aiData.excludedServices);
+    if (aiData.cancellationPolicy) setCancellationPolicy(aiData.cancellationPolicy);
+    if (aiData.itineraryDetails) {
+      try {
+        const parsed = JSON.parse(aiData.itineraryDetails);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const mappedPlans: DayPlan[] = parsed.map((item: any, idx: number) => ({
+            day: Number(item?.day) || idx + 1,
+            title: String(item?.title || `Ngày ${idx + 1}`),
+            details: String(item?.content || item?.details || item?.description || ''),
+          }));
+          setDayPlans(mappedPlans);
+        }
+      } catch {
+        // Bỏ qua nếu itineraryDetails không phải JSON hợp lệ
+      }
+    }
   };
 
   const handleUploadThumbnail = async (e: React.ChangeEvent<HTMLInputElement>) => {

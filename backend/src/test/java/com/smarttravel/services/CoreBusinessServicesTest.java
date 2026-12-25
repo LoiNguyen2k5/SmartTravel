@@ -363,11 +363,14 @@ class CoreBusinessServicesTest {
         assertEquals(0L, aStats.getSettledVendors());
         assertEquals(new BigDecimal("13000000"), aStats.getTotalGrossRevenue());
         assertEquals(new BigDecimal("1300000.00"), aStats.getTotalPlatformCommission());
+        assertEquals(new BigDecimal("195000.00"), aStats.getTotalGatewayFee());
+        assertEquals(new BigDecimal("11505000.00"), aStats.getTotalNetVendorPayout());
 
         List<VendorSettlementResponse> settlements = adminService.getVendorSettlements();
         assertEquals(1, settlements.size());
         assertEquals(new BigDecimal("1300000.00"), settlements.get(0).getPlatformFee());
-        assertEquals(new BigDecimal("11700000.00"), settlements.get(0).getNetPayout());
+        assertEquals(new BigDecimal("195000.00"), settlements.get(0).getGatewayFee());
+        assertEquals(new BigDecimal("11505000.00"), settlements.get(0).getNetPayout());
         assertEquals("PENDING", settlements.get(0).getSettlementStatus());
 
         // Settle vendor payout persisted on User entity
@@ -452,37 +455,85 @@ class CoreBusinessServicesTest {
         com.smarttravel.controllers.TourScheduleController controller =
                 new com.smarttravel.controllers.TourScheduleController(scheduleRepo, tourRepository, lifecycleSvc);
 
-        Tour domesticTour = Tour.builder().title("Đà Nẵng 3N2Đ").category(TourCategory.DOMESTIC).build();
+        Tour domesticTour = Tour.builder().title("Đà Nẵng 3N2Đ").category(TourCategory.DOMESTIC).vendor(vendor).build();
         domesticTour.setId(10L);
         when(tourRepository.findById(10L)).thenReturn(Optional.of(domesticTour));
+
+        org.springframework.security.core.userdetails.UserDetails vendorPrincipal =
+                org.springframework.security.core.userdetails.User
+                        .withUsername("vendor@test.com").password("x").authorities("ROLE_VENDOR").build();
+        org.springframework.security.core.userdetails.UserDetails otherVendorPrincipal =
+                org.springframework.security.core.userdetails.User
+                        .withUsername("other@test.com").password("x").authorities("ROLE_VENDOR").build();
+
+        // P0-06: Vendor khác không sở hữu tour -> bị chặn 403 Forbidden
+        assertThrows(com.smarttravel.exceptions.ForbiddenException.class, () -> controller.createSchedule(10L, Map.of(
+                "startDate", LocalDate.now().plusDays(5).toString(),
+                "endDate", LocalDate.now().plusDays(7).toString()
+        ), otherVendorPrincipal));
 
         // Quá khứ -> chặn
         assertThrows(BadRequestException.class, () -> controller.createSchedule(10L, Map.of(
                 "startDate", LocalDate.now().minusDays(2).toString(),
                 "endDate", LocalDate.now().plusDays(1).toString()
-        )));
+        ), vendorPrincipal));
 
         // Sát ngày (1 ngày < 3 ngày nội địa) -> chặn
         assertThrows(BadRequestException.class, () -> controller.createSchedule(10L, Map.of(
                 "startDate", LocalDate.now().plusDays(1).toString(),
                 "endDate", LocalDate.now().plusDays(3).toString()
-        )));
+        ), vendorPrincipal));
 
         // Ngày kết thúc < ngày bắt đầu -> chặn
         assertThrows(BadRequestException.class, () -> controller.createSchedule(10L, Map.of(
                 "startDate", LocalDate.now().plusDays(10).toString(),
                 "endDate", LocalDate.now().plusDays(8).toString()
-        )));
+        ), vendorPrincipal));
 
-        // Hợp lệ (>= 3 ngày nội địa) -> chấp nhận
+        // Hợp lệ (>= 3 ngày nội địa) -> chấp nhận & lưu minParticipants, maxSingleRooms, note (P1-03/P1-10)
         when(scheduleRepo.save(any(TourSchedule.class))).thenAnswer(inv -> inv.getArgument(0));
         when(lifecycleSvc.toDto(any(TourSchedule.class))).thenReturn(Map.of("status", "OPEN"));
         var res = controller.createSchedule(10L, Map.of(
                 "startDate", LocalDate.now().plusDays(5).toString(),
                 "endDate", LocalDate.now().plusDays(7).toString(),
-                "maxParticipants", 25
-        ));
+                "maxParticipants", 25,
+                "minParticipants", 12,
+                "maxSingleRooms", 3,
+                "note", "Đợt lễ 30/4"
+        ), vendorPrincipal);
         assertEquals(201, res.getStatusCode().value());
+    }
+
+    @Test
+    void register_ignoresClientInjectedAdminRoleAndForcesRoleUser() {
+        org.springframework.security.authentication.AuthenticationManager authManager =
+                mock(org.springframework.security.authentication.AuthenticationManager.class);
+        org.springframework.security.crypto.password.PasswordEncoder encoder =
+                mock(org.springframework.security.crypto.password.PasswordEncoder.class);
+        com.smarttravel.security.JwtProvider jwtProvider = mock(com.smarttravel.security.JwtProvider.class);
+        OtpService otpSvc = mock(OtpService.class);
+
+        AuthServiceImpl authService = new AuthServiceImpl(
+                authManager, userRepository, roleRepository, encoder, jwtProvider, otpSvc);
+
+        com.smarttravel.dto.request.RegisterRequest req = new com.smarttravel.dto.request.RegisterRequest();
+        req.setEmail("hacker@test.com");
+        req.setPassword("secret1234");
+        req.setFullName("Hacker");
+        req.setPhone("0909999999");
+        req.setRoles(Set.of("ADMIN", "VENDOR"));
+
+        when(userRepository.findByEmail("hacker@test.com")).thenReturn(Optional.empty());
+        when(roleRepository.findByName(RoleEnum.ROLE_USER)).thenReturn(Optional.of(userRole));
+        when(encoder.encode("secret1234")).thenReturn("hashed");
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> {
+            User u = inv.getArgument(0);
+            u.setId(99L);
+            return u;
+        });
+
+        UserResponse created = authService.register(req);
+        assertEquals(Set.of("ROLE_USER"), created.getRoles());
     }
 
     @Test

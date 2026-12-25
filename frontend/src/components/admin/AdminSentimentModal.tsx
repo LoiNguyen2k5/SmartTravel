@@ -21,6 +21,7 @@ interface AdminSentimentModalProps {
   isOpen: boolean;
   onClose: () => void;
   tourId?: number;
+  allowedTourIds?: number[];
   tourTitle?: string;
   role?: 'ADMIN' | 'VENDOR';
 }
@@ -29,6 +30,7 @@ export const AdminSentimentModal: React.FC<AdminSentimentModalProps> = ({
   isOpen,
   onClose,
   tourId,
+  allowedTourIds,
   tourTitle = 'Toàn Sàn SmartTravel',
   role = 'VENDOR',
 }) => {
@@ -65,7 +67,12 @@ export const AdminSentimentModal: React.FC<AdminSentimentModalProps> = ({
         } else {
           const res = await reviewService.getAllReviews();
           if (res?.data && res.data.length > 0) {
+            const allowedSet = allowedTourIds ? new Set(allowedTourIds.map(Number)) : null;
             res.data.forEach((r) => {
+              // P1-05: Nếu mở từ Vendor Dashboard, chỉ phân tích review thuộc các tour của Vendor đó
+              if (allowedSet && !allowedSet.has(Number(r.tourId))) {
+                return;
+              }
               const reviewer = r.userName && r.userName !== 'Khách Hàng SmartTravel' ? r.userName : 'Du khách';
               const text = `[${r.rating} sao] ${reviewer}: "${r.comment || ''}"`;
               if (r.comment && !fetchedTexts.includes(text)) {
@@ -93,9 +100,14 @@ export const AdminSentimentModal: React.FC<AdminSentimentModalProps> = ({
             });
           }
         } else {
+          const allowedSet = allowedTourIds ? new Set(allowedTourIds.map(Number)) : null;
           for (let i = 0; i < localStorage.length; i++) {
             const key = localStorage.key(i);
             if (key && key.startsWith('smarttravel_reviews_')) {
+              const keyTourId = Number(key.replace('smarttravel_reviews_', ''));
+              if (allowedSet && !allowedSet.has(keyTourId)) {
+                continue;
+              }
               try {
                 const localList = JSON.parse(localStorage.getItem(key) || '[]');
                 localList.forEach((r: any) => {

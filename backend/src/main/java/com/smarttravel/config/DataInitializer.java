@@ -54,17 +54,30 @@ public class DataInitializer implements CommandLineRunner {
         upgradeColumnToLongText("tours", "gallery_urls");
         upgradeColumnToLongText("destinations", "image_url");
 
-        // Khắc phục link ảnh chết 404 của địa danh Mỹ Tho - Cần Thơ (Destination #10) trong CSDL hiện có
+        // Khắc phục link ảnh chết 404 của địa danh Mỹ Tho - Cần Thơ (Destination #10) và chuẩn hóa ảnh Tour 5 (P1-13: lỗi Unicode NFD)
         try {
             int fixedDest = jdbcTemplate.update(
                     "UPDATE destinations SET image_url = ? WHERE image_url LIKE '%photo-1626014903708-ec4f67c2e3dd%'",
                     "/images/tours/tour-5-mien-tay-6-tinh/mien-tay-song-nuoc-01.jpg"
             );
-            if (fixedDest > 0) {
-                log.info("Đã tự động khôi phục ảnh hợp lệ cho {} địa danh Mỹ Tho - Cần Thơ bị lỗi 404.", fixedDest);
+            int fixedTour5Dest = jdbcTemplate.update(
+                    "UPDATE destinations SET image_url = ? WHERE image_url LIKE '%/tour-5-mien-tay-6-tinh/Tour-Du-L%'",
+                    "/images/tours/tour-5-mien-tay-6-tinh/tour-mien-tay-6-tinh.jpg"
+            );
+            int fixedTour5Thumb = jdbcTemplate.update(
+                    "UPDATE tours SET thumbnail_url = ? WHERE thumbnail_url LIKE '%/tour-5-mien-tay-6-tinh/Tour-Du-L%'",
+                    "/images/tours/tour-5-mien-tay-6-tinh/tour-mien-tay-6-tinh.jpg"
+            );
+            int fixedTour5Gallery = jdbcTemplate.update(
+                    "UPDATE tours SET gallery_urls = NULL WHERE gallery_urls LIKE '%/tour-5-mien-tay-6-tinh/Tour-Du-L%' "
+                            + "OR gallery_urls LIKE '%/tour-5-mien-tay-6-tinh/Tham-quan-ch%'"
+            );
+            if (fixedDest > 0 || fixedTour5Dest > 0 || fixedTour5Thumb > 0 || fixedTour5Gallery > 0) {
+                log.info("Đã tự động chuẩn hóa đường dẫn ảnh Miền Tây (dest={}, tour5Dest={}, tour5Thumb={}, tour5Gallery={}).",
+                        fixedDest, fixedTour5Dest, fixedTour5Thumb, fixedTour5Gallery);
             }
         } catch (Exception e) {
-            log.debug("Bỏ qua sửa ảnh địa danh: {}", e.getMessage());
+            log.debug("Bỏ qua sửa ảnh địa danh/tour: {}", e.getMessage());
         }
 
         // Backfill cột users.email_verified để tách bạch hoàn toàn trạng thái Chờ OTP vs Bị Admin khóa (Blacklist)
@@ -436,7 +449,8 @@ public class DataInitializer implements CommandLineRunner {
         int totalInserted = 0;
 
         for (Tour tour : tours) {
-            if (tour.getId() == null) {
+            // P1-16: Chỉ seed lịch khởi hành mẫu cho 19 tour gốc ban đầu (id <= 20), không tự chèn vào tour mới của Vendor
+            if (tour.getId() == null || tour.getId() > 20L) {
                 continue;
             }
             if (tour.getStatus() != TourStatus.ACTIVE && tour.getStatus() != TourStatus.APPROVED) {

@@ -9,6 +9,7 @@ import {
   TourScheduleItem
 } from '../../services/tourScheduleService';
 import { Tour } from '../../types/tour';
+import { useRefetchOnFocus } from '../../hooks/useRefetchOnFocus';
 
 export const VendorSchedulesPage: React.FC = () => {
   const [searchParams] = useSearchParams();
@@ -26,6 +27,7 @@ export const VendorSchedulesPage: React.FC = () => {
   const [endDate, setEndDate] = useState('');
   const [minSeats, setMinSeats] = useState(10);
   const [maxSeats, setMaxSeats] = useState(40);
+  const [maxSingleRooms, setMaxSingleRooms] = useState(4);
   const [seasonalNote, setSeasonalNote] = useState('Khởi hành định kỳ');
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -120,12 +122,14 @@ export const VendorSchedulesPage: React.FC = () => {
         endDate,
         minParticipants: minSeats,
         maxParticipants: maxSeats,
+        maxSingleRooms,
         note: seasonalNote,
       });
       await loadSchedulesForTour(selectedTourId);
       setStartDate('');
       setEndDate('');
       setMinSeats(10);
+      setMaxSingleRooms(4);
       setSeasonalNote('Khởi hành định kỳ');
     } catch (err: any) {
       console.error('Lỗi thêm lịch khởi hành:', err);
@@ -149,10 +153,15 @@ export const VendorSchedulesPage: React.FC = () => {
 
   const handleCompleteSchedule = async (schedule: TourScheduleItem) => {
     if (!selectedTourId) return;
+    const isBeforeStart = schedule.startDate > todayYmd;
+    const earlyWarning = isBeforeStart
+      ? `⚠️ LƯU Ý: Đợt khởi hành này CHƯA ĐẾN ngày đi (${schedule.startDate}). Bạn chỉ nên chốt sớm để đóng đợt hoặc mô phỏng kiểm thử.\n\n`
+      : '';
     const confirmed = window.confirm(
-      `Xác nhận hoàn thành đợt khởi hành ${schedule.startDate} ➔ ${schedule.endDate}?\n\n` +
-      `• Đợt khởi hành sẽ tự động ẩn khỏi danh sách đặt mới của khách hàng (giữ lại ở tab "Đã đi" để đối soát).\n` +
-      `• Toàn bộ đơn đã Check-in thuộc đợt này sẽ tự động chuyển sang Hoàn Thành Tour và mở quyền Viết Đánh Giá cho khách.`
+      `${earlyWarning}Xác nhận hoàn thành đợt khởi hành ${schedule.startDate} ➔ ${schedule.endDate}?\n\n` +
+      `• Đợt khởi hành sẽ tự động ẩn khỏi danh sách đặt mới của khách hàng.\n` +
+      `• Toàn bộ đơn đã Check-in sẽ tự động chuyển sang Hoàn Thành Tour (mở quyền Viết Đánh Giá).\n` +
+      `• Các đơn PAID/DEPOSITED chưa Check-in (vắng mặt No-show) sẽ tự động chốt Hủy (giữ 100% phí bỏ chuyến, không mở Review).`
     );
     if (!confirmed) return;
 
@@ -160,14 +169,15 @@ export const VendorSchedulesPage: React.FC = () => {
     setStatusMessage(null);
     try {
       const res = await tourScheduleService.completeSchedule(selectedTourId, schedule.id);
-      // Xóa cache trạng thái localStorage cũ để đồng bộ trạng thái COMPLETED mới từ Backend
       try {
         localStorage.removeItem('vendor_booking_statuses');
       } catch (_) {}
       await loadSchedulesForTour(selectedTourId);
       const count = res?.completedBookingsCount ?? 0;
+      const noShowCount = (res?.schedule as any)?.noShowBookingsCount ?? 0;
       setStatusMessage(
-        `Đã hoàn thành đợt khởi hành ${schedule.startDate} ➔ ${schedule.endDate}! Đợt đã ẩn khỏi trang đặt tour của khách và tự động chuyển ${count} đơn đã Check-in sang Hoàn Thành Tour.`
+        `Đã hoàn thành đợt khởi hành ${schedule.startDate} ➔ ${schedule.endDate}! Chuyển ${count} đơn đã Check-in sang Hoàn Thành Tour` +
+        (noShowCount > 0 ? ` và tự động chốt ${noShowCount} đơn vắng mặt (No-show).` : '.')
       );
     } catch (err: any) {
       alert(err?.response?.data?.message || 'Không thể hoàn thành đợt khởi hành.');
@@ -175,6 +185,12 @@ export const VendorSchedulesPage: React.FC = () => {
       setCompletingId(null);
     }
   };
+
+  useRefetchOnFocus(() => {
+    if (selectedTourId) {
+      void loadSchedulesForTour(selectedTourId);
+    }
+  }, 3000, !!selectedTourId);
 
   // Compute status for all schedules
   const enrichedSchedules = schedules.map((s) => {
@@ -356,6 +372,19 @@ export const VendorSchedulesPage: React.FC = () => {
               </div>
 
               <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Hạn mức phòng đơn riêng (PA 2)</label>
+                <input
+                  type="number"
+                  min="0"
+                  max={maxSeats}
+                  value={maxSingleRooms}
+                  onChange={(e) => setMaxSingleRooms(Number(e.target.value))}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold focus:border-emerald-500 focus:outline-none"
+                />
+                <span className="text-[10px] text-slate-400">Số phòng đơn khách sạn tối đa cấp cho đợt này (mặc định 4)</span>
+              </div>
+
+              <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Ghi chú / Mùa cao điểm</label>
                 <input
                   type="text"
@@ -481,6 +510,9 @@ export const VendorSchedulesPage: React.FC = () => {
                             </span>
                             <span>
                               Chỗ trống còn lại: <strong className={remaining < 10 ? 'text-rose-600 font-bold' : 'text-emerald-600'}>{remaining} chỗ</strong>
+                            </span>
+                            <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 border border-indigo-200/70">
+                              Phòng đơn: <strong>{s.bookedSingleRooms ?? 0}/{s.maxSingleRooms ?? 4}</strong>
                             </span>
                           </div>
 

@@ -90,19 +90,11 @@ public class AuthServiceImpl implements AuthService {
             return mapToUserResponse(existingUser);
         }
 
+        // P0-01: Bỏ qua trường roles từ client khi đăng ký công khai, luôn ép cứng ROLE_USER
         Set<Role> roles = new HashSet<>();
-        if (request.getRoles() == null || request.getRoles().isEmpty()) {
-            Role userRole = roleRepository.findByName(RoleEnum.ROLE_USER)
-                    .orElseGet(() -> roleRepository.save(Role.builder().name(RoleEnum.ROLE_USER).build()));
-            roles.add(userRole);
-        } else {
-            request.getRoles().forEach(roleStr -> {
-                RoleEnum roleEnum = RoleEnum.valueOf(roleStr.toUpperCase());
-                Role role = roleRepository.findByName(roleEnum)
-                        .orElseGet(() -> roleRepository.save(Role.builder().name(roleEnum).build()));
-                roles.add(role);
-            });
-        }
+        Role userRole = roleRepository.findByName(RoleEnum.ROLE_USER)
+                .orElseGet(() -> roleRepository.save(Role.builder().name(RoleEnum.ROLE_USER).build()));
+        roles.add(userRole);
 
         User user = User.builder()
                 .email(request.getEmail())

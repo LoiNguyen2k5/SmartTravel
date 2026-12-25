@@ -28,9 +28,25 @@ public class TourSchedule extends BaseEntity {
     @Column(name = "max_participants", nullable = false)
     private Integer maxParticipants;
 
+    @Column(name = "min_participants")
+    @Builder.Default
+    private Integer minParticipants = 10;
+
     @Column(name = "booked_count", nullable = false)
     @Builder.Default
     private Integer bookedCount = 0;
+
+    @Column(name = "max_single_rooms")
+    @Builder.Default
+    private Integer maxSingleRooms = 4;
+
+    @Column(name = "booked_single_rooms")
+    @Builder.Default
+    private Integer bookedSingleRooms = 0;
+
+    @Column(name = "note", length = 255)
+    @Builder.Default
+    private String note = "Khởi hành định kỳ";
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", length = 30)

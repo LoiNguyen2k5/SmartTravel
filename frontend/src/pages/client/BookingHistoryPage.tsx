@@ -22,6 +22,7 @@ import {
   Ban,
 } from 'lucide-react';
 import useAuth from '../../hooks/useAuth';
+import { useRefetchOnFocus } from '../../hooks/useRefetchOnFocus';
 import { visaService } from '../../services/visaService';
 import { MyVisaTracker } from '../../components/visa/MyVisaTracker';
 import { VisaApplicationResponse, VisaRequirementResponse } from '../../types/visa';
@@ -73,9 +74,35 @@ export const BookingHistoryPage: React.FC = () => {
   const [visaReqs, setVisaReqs] = useState<VisaRequirementResponse[]>([]);
   const [loadingVisa, setLoadingVisa] = useState(false);
 
+  // P1-09: Tick mỗi giây để hiển thị đồng hồ giữ chỗ 3 phút cho các đơn PENDING
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  const hasPendingBooking = useMemo(() => bookings.some((b) => b.status === 'PENDING'), [bookings]);
+
+  useEffect(() => {
+    if (!hasPendingBooking) return;
+    const t = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [hasPendingBooking]);
+
+  const getPendingRemainingSeconds = (b: Booking): number => {
+    if (b.holdExpiresAt) {
+      const exp = new Date(b.holdExpiresAt).getTime();
+      if (!Number.isNaN(exp)) return Math.max(0, Math.floor((exp - nowTick) / 1000));
+    }
+    if (b.createdAt) {
+      const created = new Date(b.createdAt).getTime();
+      if (!Number.isNaN(created)) return Math.max(0, 180 - Math.floor((nowTick - created) / 1000));
+    }
+    return 0;
+  };
+
   useEffect(() => {
     fetchBookings();
   }, [user]);
+
+  useRefetchOnFocus(() => {
+    void fetchBookings();
+  }, 3000, !!user);
 
   useEffect(() => {
     if (bookings.length === 0) return;
@@ -628,8 +655,8 @@ export const BookingHistoryPage: React.FC = () => {
                         </div>
                       )}
 
-                      {/* LỖI-02: CHỈ hiển thị cảnh báo hạn chót nộp hồ sơ Visa khi đơn ĐÃ CHỌN ủy quyền Visa (visaOptIn === true) */}
-                      {isVisaOptedIn && !['CANCELLED', 'CHECKED_IN', 'COMPLETED', 'REFUNDED'].includes(b.status) && (
+                      {/* P1-11: CHỈ hiển thị cảnh báo nộp hồ sơ Visa khi đơn đã thanh toán tối thiểu cọc 30% (không hiện cho đơn PENDING/CANCELLED) */}
+                      {isVisaOptedIn && ['DEPOSITED', 'CONFIRMED', 'PAID'].includes(b.status) && (
                         <div className="mt-3 bg-rose-50 border border-rose-300 rounded-xl p-3 flex items-start gap-3">
                           <div className="h-7 w-7 rounded-full bg-rose-100 flex items-center justify-center flex-shrink-0">
                             <Globe className="h-4 w-4 text-rose-600" />
@@ -657,15 +684,30 @@ export const BookingHistoryPage: React.FC = () => {
 
                     <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#E6E1DA]">
                       <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
-                        {b.status === 'PENDING' && (
-                          <button
-                            type="button"
-                            onClick={() => setPaymentBooking(b)}
-                            className="rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-white px-4 py-2.5 text-xs font-bold transition flex items-center gap-1.5 shadow-[0_0_15px_rgba(16,185,129,0.3)] cursor-pointer"
-                          >
-                            <QrCode className="h-4 w-4" /> Thanh Toán Ngay
-                          </button>
-                        )}
+                        {b.status === 'PENDING' && (() => {
+                          const remSec = getPendingRemainingSeconds(b);
+                          const mm = String(Math.floor(remSec / 60)).padStart(2, '0');
+                          const ss = String(remSec % 60).padStart(2, '0');
+                          return (
+                            <>
+                              <button
+                                type="button"
+                                disabled={remSec === 0}
+                                onClick={() => setPaymentBooking(b)}
+                                className="rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 disabled:opacity-45 disabled:cursor-not-allowed text-white px-4 py-2.5 text-xs font-bold transition flex items-center gap-1.5 shadow-[0_0_15px_rgba(16,185,129,0.3)] cursor-pointer"
+                              >
+                                <QrCode className="h-4 w-4" />
+                                {remSec > 0 ? `Thanh Toán Ngay (${mm}:${ss})` : 'Đã hết hạn giữ chỗ 3 phút'}
+                              </button>
+                              <span className="inline-flex items-center gap-1 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[11px] font-bold text-amber-800">
+                                <Clock className="h-3.5 w-3.5" />
+                                {remSec > 0
+                                  ? `Giữ chỗ còn ${mm}:${ss}`
+                                  : 'Đang tự hủy & hoàn chỗ...'}
+                              </span>
+                            </>
+                          );
+                        })()}
 
                         {['DEPOSITED', 'CONFIRMED', 'PAID', 'CHECKED_IN', 'COMPLETED'].includes(b.status) && (
                           <>
@@ -712,8 +754,8 @@ export const BookingHistoryPage: React.FC = () => {
                           </button>
                         )}
 
-                        {/* LỖI-02: CHỈ hiển thị nút Hồ sơ Visa khi đơn có ủy quyền Visa (visaOptIn === true) */}
-                        {isVisaOptedIn && !isCancelledOrRefunded && (
+                        {/* P1-11: CHỈ hiển thị nút Hồ sơ Visa khi đơn ủy quyền Visa đã thanh toán tối thiểu cọc 30% (ẩn với PENDING/CANCELLED/REFUNDED) */}
+                        {isVisaOptedIn && ['DEPOSITED', 'CONFIRMED', 'PAID', 'CHECKED_IN', 'COMPLETED'].includes(b.status) && (
                           <button
                             type="button"
                             onClick={() => handleOpenVisaTracker(b)}

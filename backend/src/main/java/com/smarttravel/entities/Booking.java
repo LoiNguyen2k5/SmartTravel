@@ -74,12 +74,19 @@ public class Booking extends BaseEntity {
     @Builder.Default
     private Boolean singleRoomSurcharge = false;
 
+    @Column(name = "single_room_count")
+    @Builder.Default
+    private Integer singleRoomCount = 0;
+
     @Column(name = "single_room_surcharge_amount", precision = 12, scale = 2)
     @Builder.Default
     private BigDecimal singleRoomSurchargeAmount = BigDecimal.ZERO;
 
     @Column(name = "room_allocation", length = 255)
     private String roomAllocation;
+
+    @Column(name = "hold_expires_at")
+    private java.time.LocalDateTime holdExpiresAt;
 
     @Column(name = "is_deposit")
     @Builder.Default

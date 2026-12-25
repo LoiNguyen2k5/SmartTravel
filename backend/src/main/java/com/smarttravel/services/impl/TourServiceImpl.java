@@ -50,8 +50,36 @@ public class TourServiceImpl implements TourService {
     @Override
     @Transactional(readOnly = true)
     public TourResponse getTourById(Long id) {
+        return getTourById(id, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public TourResponse getTourById(Long id, String viewerEmail) {
         Tour tour = tourRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Tour", "id", id));
+
+        // P1-12: Tour chưa ACTIVE/APPROVED chỉ cho phép Admin hoặc chính Vendor sở hữu xem
+        if (tour.getStatus() != TourStatus.ACTIVE && tour.getStatus() != TourStatus.APPROVED) {
+            boolean allowed = false;
+            if (viewerEmail != null && !viewerEmail.isBlank()) {
+                boolean isOwner = tour.getVendor() != null
+                        && tour.getVendor().getEmail() != null
+                        && tour.getVendor().getEmail().equalsIgnoreCase(viewerEmail);
+                if (isOwner) {
+                    allowed = true;
+                } else {
+                    User viewer = userRepository.findByEmail(viewerEmail).orElse(null);
+                    if (viewer != null && viewer.getRoles() != null
+                            && viewer.getRoles().stream().anyMatch(r -> r.getName() == RoleEnum.ROLE_ADMIN)) {
+                        allowed = true;
+                    }
+                }
+            }
+            if (!allowed) {
+                throw new ResourceNotFoundException("Tour", "id", id);
+            }
+        }
         return mapToTourResponse(tour);
     }
 

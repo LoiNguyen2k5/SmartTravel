@@ -16,10 +16,13 @@ export interface TourScheduleItem {
   minParticipants?: number;
   maxParticipants: number;
   bookedCount: number;
+  maxSingleRooms?: number;
+  bookedSingleRooms?: number;
   note?: string;
   seasonalPriceMultiplier?: number;
   status?: TourScheduleStatus | 'OPEN' | 'CANCELLED';
   completedBookingsCount?: number;
+  noShowBookingsCount?: number;
 }
 
 // In-memory cache đồng bộ trực tiếp từ bảng tour_schedules trong CSDL MySQL/Oracle
@@ -41,6 +44,8 @@ const hydrateCache = (items: TourScheduleItem[]) => {
     schedulesCache[item.tourId].push({
       ...item,
       minParticipants: item.minParticipants || 10,
+      maxSingleRooms: item.maxSingleRooms ?? 4,
+      bookedSingleRooms: item.bookedSingleRooms ?? 0,
       note: item.note || 'Khởi hành định kỳ',
     });
   }
@@ -71,9 +76,18 @@ export const syncSchedulesFromServer = async (force = false): Promise<void> => {
   return syncPromise;
 };
 
-// Tự động đồng bộ 1 lần khi nạp module trên trình duyệt
+// Tự động đồng bộ 1 lần khi nạp module và khi quay lại tab (P1-15)
 if (typeof window !== 'undefined') {
   void syncSchedulesFromServer();
+  let lastFocusSync = 0;
+  const handleScheduleFocusSync = () => {
+    if (document.visibilityState === 'hidden') return;
+    if (Date.now() - lastFocusSync < 3000) return;
+    lastFocusSync = Date.now();
+    void syncSchedulesFromServer(true);
+  };
+  window.addEventListener('focus', handleScheduleFocusSync);
+  document.addEventListener('visibilitychange', handleScheduleFocusSync);
 }
 
 // Tính số ngày còn lại từ hôm nay đến ngày khởi hành
@@ -241,6 +255,8 @@ export const tourScheduleService = {
         schedulesCache[tourId] = res.data.map((s) => ({
           ...s,
           minParticipants: s.minParticipants || 10,
+          maxSingleRooms: s.maxSingleRooms ?? 4,
+          bookedSingleRooms: s.bookedSingleRooms ?? 0,
           note: s.note || 'Khởi hành định kỳ',
         }));
         isSynced = true;
@@ -372,13 +388,18 @@ export const tourScheduleService = {
         startDate: data.startDate,
         endDate: data.endDate,
         maxParticipants: data.maxParticipants,
+        minParticipants: data.minParticipants ?? 10,
+        maxSingleRooms: data.maxSingleRooms ?? 4,
+        note: data.note || 'Khởi hành định kỳ',
       }
     );
     if (res && res.data) {
       const created: TourScheduleItem = {
         ...res.data,
-        minParticipants: data.minParticipants || 10,
-        note: data.note || 'Khởi hành định kỳ',
+        minParticipants: res.data.minParticipants ?? data.minParticipants ?? 10,
+        maxSingleRooms: res.data.maxSingleRooms ?? data.maxSingleRooms ?? 4,
+        bookedSingleRooms: res.data.bookedSingleRooms ?? 0,
+        note: res.data.note || data.note || 'Khởi hành định kỳ',
       };
       const current = schedulesCache[tourId] || [];
       schedulesCache[tourId] = [...current, created].sort((a, b) =>

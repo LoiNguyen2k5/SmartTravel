@@ -19,6 +19,8 @@ import {
 } from 'lucide-react';
 import useAuth from '../../hooks/useAuth';
 import { vendorApplicationService } from '../../services/vendorApplicationService';
+import { mediaService } from '../../services/mediaService';
+import { useRefetchOnFocus } from '../../hooks/useRefetchOnFocus';
 import { VendorApplicationRequest, VendorApplicationResponse } from '../../types/vendorApplication';
 
 export const BecomeVendorPage: React.FC = () => {
@@ -98,12 +100,19 @@ export const BecomeVendorPage: React.FC = () => {
     loadApplication();
   }, [isAuthenticated, user?.email]);
 
-  // Handle local image file upload & convert to Base64
-  const handleFileUpload = (
+  useRefetchOnFocus(() => {
+    if (isAuthenticated) {
+      void loadApplication();
+    }
+  }, 3000, isAuthenticated);
+
+  // P2-03: Tải ảnh tài liệu pháp lý qua mediaService (tự nén Canvas + Cloudinary/fallback bền vững)
+  const handleFileUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
     setter: (val: string) => void
   ) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
     if (file.size > 5 * 1024 * 1024) {
@@ -111,11 +120,12 @@ export const BecomeVendorPage: React.FC = () => {
       return;
     }
 
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      setter(reader.result as string);
-    };
-    reader.readAsDataURL(file);
+    try {
+      const url = await mediaService.uploadImage(file, 'vendor-docs');
+      setter(url);
+    } catch (err: any) {
+      alert(err?.response?.data?.message || err?.message || 'Không thể tải ảnh lên. Vui lòng thử lại.');
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {

@@ -8,6 +8,7 @@ import { adminService } from '../../services/adminService';
 import { vendorApplicationService } from '../../services/vendorApplicationService';
 import { contactService } from '../../services/contactService';
 import { TourStatus } from '../../types/tour';
+import { useRefetchOnFocus } from '../../hooks/useRefetchOnFocus';
 
 interface PortalAlertItem {
   id: string;
@@ -154,6 +155,10 @@ export const PortalNotificationBell: React.FC<PortalNotificationBellProps> = ({
       window.removeEventListener('smarttravel_admin_alerts_updated', onRefresh);
     };
   }, [role]);
+
+  useRefetchOnFocus(() => {
+    void loadAlerts();
+  }, 3000);
 
   useEffect(() => {
     const onClickOutside = (e: MouseEvent) => {

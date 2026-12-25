@@ -13,6 +13,9 @@ export interface AdminStats {
   totalGrossRevenue: number;
   totalPlatformCommission: number;
   defaultCommissionRate: number;
+  totalGatewayFee?: number;
+  defaultGatewayFeeRate?: number;
+  totalNetVendorPayout?: number;
   monthlyRevenue: Record<string, number>;
   topDestinations: Array<{
     id: number;
@@ -34,6 +37,8 @@ export interface VendorSettlement {
   totalGrossRevenue: number;
   commissionRate: number;
   platformFee: number;
+  gatewayFeeRate?: number;
+  gatewayFee?: number;
   netPayout: number;
   settlementStatus: string;
 }

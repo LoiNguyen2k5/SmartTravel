@@ -46,6 +46,11 @@ export interface Booking {
   visaFee?: number;
   consularFee?: number;
   visaDeadline?: string;
+  singleRoomSurcharge?: boolean;
+  singleRoomCount?: number;
+  singleRoomSurchargeAmount?: number;
+  roomAllocation?: string;
+  holdExpiresAt?: string;
   createdAt: string;
 }
 
@@ -67,6 +72,7 @@ export interface BookingCreateRequest {
   depositAmount?: number;
   remainingAmount?: number;
   singleRoomSurcharge?: boolean;
+  singleRoomCount?: number;
   singleRoomSurchargeAmount?: number;
   roomAllocation?: string;
   visaOptIn?: boolean;

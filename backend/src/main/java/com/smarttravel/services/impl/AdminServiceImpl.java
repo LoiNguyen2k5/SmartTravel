@@ -34,6 +34,7 @@ public class AdminServiceImpl implements AdminService {
     private final DestinationRepository destinationRepository;
 
     private static final double DEFAULT_COMMISSION_RATE = 10.0; // 10%
+    private static final double DEFAULT_GATEWAY_FEE_RATE = 1.5; // 1.5% phí cổng thanh toán -> Vendor thực nhận 88.5%
 
     private boolean isRevenueBooking(Booking b) {
         return getRecognizedRevenue(b).compareTo(BigDecimal.ZERO) > 0;
@@ -99,6 +100,15 @@ public class AdminServiceImpl implements AdminService {
                 .multiply(BigDecimal.valueOf(DEFAULT_COMMISSION_RATE / 100.0))
                 .setScale(2, RoundingMode.HALF_UP);
 
+        BigDecimal totalGatewayFee = totalGrossRevenue
+                .multiply(BigDecimal.valueOf(DEFAULT_GATEWAY_FEE_RATE / 100.0))
+                .setScale(2, RoundingMode.HALF_UP);
+
+        BigDecimal totalNetVendorPayout = totalGrossRevenue
+                .subtract(totalPlatformCommission)
+                .subtract(totalGatewayFee)
+                .max(BigDecimal.ZERO);
+
         // Monthly revenue grouping (YYYY-MM)
         DateTimeFormatter monthFormatter = DateTimeFormatter.ofPattern("yyyy-MM");
         Map<String, BigDecimal> monthlyRevenue = new TreeMap<>();
@@ -110,11 +120,12 @@ public class AdminServiceImpl implements AdminService {
             }
         }
 
-        // Top destinations calculation
+        // Top destinations calculation (fetch once to avoid N+1)
         List<Destination> destinations = destinationRepository.findAll();
+        List<Tour> allTours = tourRepository.findAll();
         List<Map<String, Object>> topDestinations = destinations.stream()
                 .map(d -> {
-                    long tourCount = tourRepository.findAll().stream()
+                    long tourCount = allTours.stream()
                             .filter(t -> t.getDestination() != null && t.getDestination().getId().equals(d.getId()))
                             .count();
                     Map<String, Object> map = new HashMap<>();
@@ -148,6 +159,9 @@ public class AdminServiceImpl implements AdminService {
                 .totalGrossRevenue(totalGrossRevenue)
                 .totalPlatformCommission(totalPlatformCommission)
                 .defaultCommissionRate(DEFAULT_COMMISSION_RATE)
+                .totalGatewayFee(totalGatewayFee)
+                .defaultGatewayFeeRate(DEFAULT_GATEWAY_FEE_RATE)
+                .totalNetVendorPayout(totalNetVendorPayout)
                 .monthlyRevenue(monthlyRevenue)
                 .topDestinations(topDestinations)
                 .recentBookings(recentBookings)
@@ -197,13 +211,15 @@ public class AdminServiceImpl implements AdminService {
         Tour tour = tourRepository.findById(tourId)
                 .orElseThrow(() -> new ResourceNotFoundException("Tour", "id", tourId));
 
-        tour.setStatus(request.getStatus());
-        if (request.getStatus() == TourStatus.REJECTED) {
+        // P1-07: Chuẩn hóa APPROVED -> ACTIVE để tour sau khi duyệt luôn hiển thị trong tìm kiếm công khai
+        TourStatus targetStatus = request.getStatus() == TourStatus.APPROVED ? TourStatus.ACTIVE : request.getStatus();
+        tour.setStatus(targetStatus);
+        if (targetStatus == TourStatus.REJECTED) {
             String reason = request.getReason() != null && !request.getReason().isBlank()
                     ? request.getReason().trim()
                     : "Nội dung hoặc hình ảnh tour chưa đáp ứng tiêu chuẩn kiểm duyệt của Smart Travel.";
             tour.setRejectionReason(reason);
-        } else if (request.getStatus() == TourStatus.ACTIVE || request.getStatus() == TourStatus.APPROVED) {
+        } else if (targetStatus == TourStatus.ACTIVE) {
             tour.setRejectionReason(null);
         }
         Tour saved = tourRepository.save(tour);
@@ -292,7 +308,9 @@ public class AdminServiceImpl implements AdminService {
 
         BigDecimal platformFee = grossRevenue.multiply(BigDecimal.valueOf(DEFAULT_COMMISSION_RATE / 100.0))
                 .setScale(2, RoundingMode.HALF_UP);
-        BigDecimal netPayout = grossRevenue.subtract(platformFee);
+        BigDecimal gatewayFee = grossRevenue.multiply(BigDecimal.valueOf(DEFAULT_GATEWAY_FEE_RATE / 100.0))
+                .setScale(2, RoundingMode.HALF_UP);
+        BigDecimal netPayout = grossRevenue.subtract(platformFee).subtract(gatewayFee).max(BigDecimal.ZERO);
         String status = isVendorSettled(vendor, grossRevenue) ? "SETTLED" : "PENDING";
 
         return VendorSettlementResponse.builder()
@@ -305,6 +323,8 @@ public class AdminServiceImpl implements AdminService {
                 .totalGrossRevenue(grossRevenue)
                 .commissionRate(DEFAULT_COMMISSION_RATE)
                 .platformFee(platformFee)
+                .gatewayFeeRate(DEFAULT_GATEWAY_FEE_RATE)
+                .gatewayFee(gatewayFee)
                 .netPayout(netPayout)
                 .settlementStatus(status)
                 .build();

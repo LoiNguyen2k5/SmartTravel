@@ -79,8 +79,14 @@ public class BookingServiceImpl implements BookingService {
         LocalDate departureDate = request.getDepartureDate();
         TourSchedule resolvedSchedule = null;
         if (request.getTourScheduleId() != null) {
-            resolvedSchedule = tourScheduleRepository.findById(request.getTourScheduleId())
-                    .orElseThrow(() -> new ResourceNotFoundException("TourSchedule", "id", request.getTourScheduleId()));
+            // P1-06: Dùng Pessimistic Write Lock trên TourSchedule để chống race condition overbooking
+            Optional<TourSchedule> lockedOpt = tourScheduleRepository.findByIdForUpdate(request.getTourScheduleId());
+            if (lockedOpt != null && lockedOpt.isPresent()) {
+                resolvedSchedule = lockedOpt.get();
+            } else {
+                resolvedSchedule = tourScheduleRepository.findById(request.getTourScheduleId())
+                        .orElseThrow(() -> new ResourceNotFoundException("TourSchedule", "id", request.getTourScheduleId()));
+            }
             if (resolvedSchedule.getTour() != null && !resolvedSchedule.getTour().getId().equals(tour.getId())) {
                 throw new BadRequestException("Đợt khởi hành không thuộc tour đã chọn.");
             }
@@ -90,6 +96,12 @@ public class BookingServiceImpl implements BookingService {
         } else if (departureDate != null && tour.getId() != null) {
             resolvedSchedule = tourScheduleRepository.findFirstByTourIdAndStartDate(tour.getId(), departureDate)
                     .orElse(null);
+            if (resolvedSchedule != null && resolvedSchedule.getId() != null) {
+                Optional<TourSchedule> lockedOpt = tourScheduleRepository.findByIdForUpdate(resolvedSchedule.getId());
+                if (lockedOpt != null && lockedOpt.isPresent()) {
+                    resolvedSchedule = lockedOpt.get();
+                }
+            }
         }
 
         if (resolvedSchedule != null) {
@@ -122,10 +134,13 @@ public class BookingServiceImpl implements BookingService {
             }
         }
 
-        BookingStatus initialStatus = request.getStatus() != null ? request.getStatus() : BookingStatus.PENDING;
+        // P0-02: Luôn khởi tạo trạng thái PENDING ở Backend, không tin tưởng status do client tự gửi lên
+        BookingStatus initialStatus = BookingStatus.PENDING;
+        LocalDateTime holdExpiresAt = LocalDateTime.now().plusMinutes(3);
 
         // Chống tạo 2-3 đơn trùng lặp cùng phiên (LỖI-01): tái sử dụng đơn PENDING gần đây cùng user + tour + ngày khởi hành
         Booking reusablePending = null;
+        String previousVoucherCode = null;
         if (initialStatus == BookingStatus.PENDING) {
             LocalDateTime reuseThreshold = LocalDateTime.now().minusMinutes(15);
             List<Booking> recentPending = bookingRepository
@@ -146,7 +161,8 @@ public class BookingServiceImpl implements BookingService {
                 }
             }
             if (reusablePending != null) {
-                // Hoàn trả tạm số chỗ của đơn PENDING cũ trước khi tính và trừ lại số chỗ mới
+                previousVoucherCode = reusablePending.getVoucherCode();
+                // Hoàn trả tạm số chỗ & phòng đơn của đơn PENDING cũ trước khi tính và trừ lại số chỗ mới
                 restoreBookingSeats(reusablePending);
             }
         }
@@ -158,13 +174,32 @@ public class BookingServiceImpl implements BookingService {
         int numChildren = request.getNumberOfChildren() != null ? request.getNumberOfChildren() : 0;
         int totalGuests = numAdults + numChildren;
 
-        // Verify and deduct available slots/seats for the schedule & tour
+        // P1-10 (PA 2): Số lượng phòng đơn linh hoạt (1..adults) và kiểm tra hạn mức quota phòng đơn của đợt khởi hành
+        boolean wantsSingleRoom = Boolean.TRUE.equals(request.getSingleRoomSurcharge());
+        int singleRoomCount = 0;
+        if (wantsSingleRoom) {
+            int requestedRooms = request.getSingleRoomCount() != null ? request.getSingleRoomCount() : numAdults;
+            singleRoomCount = Math.max(1, Math.min(requestedRooms, numAdults));
+        }
+
+        // Verify and deduct available slots/seats & single rooms for the schedule & tour (1 khách = 1 chỗ vận chuyển)
         if (resolvedSchedule != null) {
             int maxP = resolvedSchedule.getMaxParticipants() != null ? resolvedSchedule.getMaxParticipants() : 40;
             int currentBooked = resolvedSchedule.getBookedCount() != null ? resolvedSchedule.getBookedCount() : 0;
             int remainingOnSchedule = Math.max(0, maxP - currentBooked);
             if (remainingOnSchedule < totalGuests) {
                 throw new BadRequestException("Đợt khởi hành này không đủ chỗ cho " + totalGuests + " khách (chỉ còn " + remainingOnSchedule + " chỗ).");
+            }
+            if (singleRoomCount > 0) {
+                int maxSingle = resolvedSchedule.getMaxSingleRooms() != null ? resolvedSchedule.getMaxSingleRooms() : 4;
+                int bookedSingle = resolvedSchedule.getBookedSingleRooms() != null ? resolvedSchedule.getBookedSingleRooms() : 0;
+                int remainingSingle = Math.max(0, maxSingle - bookedSingle);
+                if (remainingSingle < singleRoomCount) {
+                    throw new BadRequestException(remainingSingle == 0
+                            ? "Đợt khởi hành này đã hết quỹ phòng đơn riêng. Quý khách vui lòng chọn tiêu chuẩn ghép phòng."
+                            : "Đợt khởi hành này chỉ còn " + remainingSingle + " phòng đơn riêng (bạn đang chọn " + singleRoomCount + " phòng).");
+                }
+                resolvedSchedule.setBookedSingleRooms(bookedSingle + singleRoomCount);
             }
             resolvedSchedule.setBookedCount(currentBooked + totalGuests);
             tourScheduleRepository.save(resolvedSchedule);
@@ -178,19 +213,22 @@ public class BookingServiceImpl implements BookingService {
             tourRepository.save(tour);
         }
 
-        // 2. Tính tiền phụ thu phòng đơn (nếu khách chọn)
-        BigDecimal surchargeAmount = BigDecimal.ZERO;
-        if (Boolean.TRUE.equals(request.getSingleRoomSurcharge()) && request.getSingleRoomSurchargeAmount() != null) {
-            surchargeAmount = request.getSingleRoomSurchargeAmount();
-        }
+        // P0-02 + P1-10: Tính tiền phụ thu phòng đơn hoàn toàn ở Server (không tin tưởng số tiền/số âm từ Client)
+        BigDecimal unitSingleRoomFee = isInternational ? new BigDecimal("3500000") : new BigDecimal("950000");
+        BigDecimal surchargeAmount = singleRoomCount > 0
+                ? unitSingleRoomFee.multiply(BigDecimal.valueOf(singleRoomCount))
+                : BigDecimal.ZERO;
 
         BigDecimal tourSubtotal = adultPrice.multiply(BigDecimal.valueOf(numAdults))
                 .add(childPrice.multiply(BigDecimal.valueOf(numChildren)))
                 .add(surchargeAmount);
 
         BigDecimal discountAmount = BigDecimal.ZERO;
-        if (request.getVoucherCode() != null && !request.getVoucherCode().trim().isEmpty()) {
-            discountAmount = validateAndCalculateVoucher(request.getVoucherCode().trim(), tourSubtotal);
+        String normalizedVoucherCode = request.getVoucherCode() != null && !request.getVoucherCode().trim().isEmpty()
+                ? request.getVoucherCode().trim().toUpperCase()
+                : null;
+        if (normalizedVoucherCode != null) {
+            discountAmount = validateAndCalculateVoucher(normalizedVoucherCode, tourSubtotal);
         }
 
         // 3. Tính phí dịch vụ ủy quyền làm Visa (cộng vào totalPrice), tách riêng lệ phí lãnh sự (không cộng gộp)
@@ -211,25 +249,15 @@ public class BookingServiceImpl implements BookingService {
         boolean isDeposit = Boolean.TRUE.equals(request.getIsDeposit())
                 || (request.getNote() != null && request.getNote().contains("DAT_COC_30"));
 
+        // P0-02: Luôn tự tính tiền cọc 30% ở Server (không lấy depositAmount tùy ý từ Client)
         BigDecimal depositAmount = BigDecimal.ZERO;
         BigDecimal remainingAmount = BigDecimal.ZERO;
         if (isDeposit) {
-            depositAmount = request.getDepositAmount() != null && request.getDepositAmount().compareTo(BigDecimal.ZERO) > 0
-                    ? request.getDepositAmount()
-                    : totalPrice.multiply(new BigDecimal("0.3")).setScale(0, RoundingMode.HALF_UP);
-            remainingAmount = totalPrice.subtract(depositAmount);
-            if (remainingAmount.compareTo(BigDecimal.ZERO) < 0) remainingAmount = BigDecimal.ZERO;
+            depositAmount = totalPrice.multiply(new BigDecimal("0.3")).setScale(0, RoundingMode.HALF_UP);
+            remainingAmount = totalPrice.subtract(depositAmount).max(BigDecimal.ZERO);
         }
 
         BigDecimal initialPaidAmount = BigDecimal.ZERO;
-        if (initialStatus == BookingStatus.DEPOSITED) {
-            initialPaidAmount = depositAmount;
-        } else if (initialStatus == BookingStatus.PAID
-                || initialStatus == BookingStatus.CONFIRMED
-                || initialStatus == BookingStatus.CHECKED_IN
-                || initialStatus == BookingStatus.COMPLETED) {
-            initialPaidAmount = totalPrice;
-        }
 
         String bookingCode;
         Booking booking;
@@ -244,7 +272,7 @@ public class BookingServiceImpl implements BookingService {
             booking.setNumberOfChildren(numChildren);
             booking.setAdultPrice(adultPrice);
             booking.setChildPrice(childPrice);
-            booking.setVoucherCode(request.getVoucherCode());
+            booking.setVoucherCode(normalizedVoucherCode);
             booking.setDiscountAmount(discountAmount);
             booking.setTotalPrice(totalPrice);
             booking.setIsDeposit(isDeposit);
@@ -253,9 +281,11 @@ public class BookingServiceImpl implements BookingService {
             booking.setPaidAmount(initialPaidAmount);
             booking.setRefundedAmount(BigDecimal.ZERO);
             booking.setHiddenByCustomer(false);
-            booking.setSingleRoomSurcharge(Boolean.TRUE.equals(request.getSingleRoomSurcharge()));
+            booking.setSingleRoomSurcharge(singleRoomCount > 0);
+            booking.setSingleRoomCount(singleRoomCount);
             booking.setSingleRoomSurchargeAmount(surchargeAmount);
             booking.setRoomAllocation(request.getRoomAllocation());
+            booking.setHoldExpiresAt(holdExpiresAt);
             booking.setContactName(request.getContactName() != null ? request.getContactName() : user.getFullName());
             booking.setContactEmail(request.getContactEmail() != null ? request.getContactEmail() : user.getEmail());
             booking.setContactPhone(request.getContactPhone() != null ? request.getContactPhone() : user.getPhone());
@@ -281,7 +311,7 @@ public class BookingServiceImpl implements BookingService {
                     .numberOfChildren(numChildren)
                     .adultPrice(adultPrice)
                     .childPrice(childPrice)
-                    .voucherCode(request.getVoucherCode())
+                    .voucherCode(normalizedVoucherCode)
                     .discountAmount(discountAmount)
                     .totalPrice(totalPrice)
                     .isDeposit(isDeposit)
@@ -290,9 +320,11 @@ public class BookingServiceImpl implements BookingService {
                     .paidAmount(initialPaidAmount)
                     .refundedAmount(BigDecimal.ZERO)
                     .hiddenByCustomer(false)
-                    .singleRoomSurcharge(Boolean.TRUE.equals(request.getSingleRoomSurcharge()))
+                    .singleRoomSurcharge(singleRoomCount > 0)
+                    .singleRoomCount(singleRoomCount)
                     .singleRoomSurchargeAmount(surchargeAmount)
                     .roomAllocation(request.getRoomAllocation())
+                    .holdExpiresAt(holdExpiresAt)
                     .status(initialStatus)
                     .contactName(request.getContactName() != null ? request.getContactName() : user.getFullName())
                     .contactEmail(request.getContactEmail() != null ? request.getContactEmail() : user.getEmail())
@@ -307,33 +339,36 @@ public class BookingServiceImpl implements BookingService {
         }
 
         Booking saved = bookingRepository.save(booking);
-        if (!isReusing && request.getVoucherCode() != null && !request.getVoucherCode().trim().isEmpty()) {
-            voucherService.incrementUsedCount(request.getVoucherCode().trim());
+
+        // P1-04: Đồng bộ lượt sử dụng Voucher chính xác kể cả khi đổi mã trên đơn PENDING tái sử dụng
+        if (!isReusing) {
+            if (normalizedVoucherCode != null) {
+                voucherService.incrementUsedCount(normalizedVoucherCode);
+            }
+        } else {
+            String oldCode = previousVoucherCode != null && !previousVoucherCode.trim().isEmpty()
+                    ? previousVoucherCode.trim().toUpperCase()
+                    : null;
+            if (!Objects.equals(oldCode, normalizedVoucherCode)) {
+                if (oldCode != null) {
+                    voucherService.decrementUsedCount(oldCode);
+                }
+                if (normalizedVoucherCode != null) {
+                    voucherService.incrementUsedCount(normalizedVoucherCode);
+                }
+            }
         }
 
-        // 4. Đồng bộ hồ sơ Visa (PENDING_DOCS) theo lựa chọn ủy quyền Visa của đơn
-        Optional<VisaApplication> existingVisaApp = visaApplicationRepository.findByBookingId(saved.getId());
-        if (visaOptIn && existingVisaApp.isEmpty()) {
-            VisaApplication visaApp = VisaApplication.builder()
-                    .booking(saved)
-                    .status(VisaApplicationStatus.PENDING_DOCS)
-                    .notes("Đã đăng ký dịch vụ ủy quyền làm Visa cùng đơn đặt tour. Vui lòng tải bản mềm giấy tờ trước hạn " + (visaDeadline != null ? visaDeadline : "quy định") + " để Đại lý sơ duyệt.")
-                    .build();
-            VisaApplication savedVisaApp = visaApplicationRepository.save(visaApp);
-            visaStatusLogRepository.save(VisaStatusLog.builder()
-                    .application(savedVisaApp)
-                    .fromStatus(null)
-                    .toStatus(VisaApplicationStatus.PENDING_DOCS)
-                    .note("Tự động khởi tạo hồ sơ Visa khi khách chọn dịch vụ hỗ trợ Visa lúc đặt tour")
-                    .actorEmail(user.getEmail())
-                    .actorRole("CUSTOMER")
-                    .build());
-        } else if (!visaOptIn && existingVisaApp.isPresent()) {
-            VisaApplication appToRemove = existingVisaApp.get();
-            if (appToRemove.getStatus() == VisaApplicationStatus.PENDING_DOCS
-                    && (appToRemove.getDocuments() == null || appToRemove.getDocuments().isEmpty())) {
-                saved.setVisaApplication(null);
-                visaApplicationRepository.delete(appToRemove);
+        // P1-11: Không tạo hồ sơ Visa khi đơn mới PENDING chưa thanh toán (hồ sơ Visa sẽ tự khởi tạo khi đơn chuyển DEPOSITED/PAID)
+        if (!visaOptIn) {
+            Optional<VisaApplication> existingVisaApp = visaApplicationRepository.findByBookingId(saved.getId());
+            if (existingVisaApp.isPresent()) {
+                VisaApplication appToRemove = existingVisaApp.get();
+                if (appToRemove.getStatus() == VisaApplicationStatus.PENDING_DOCS
+                        && (appToRemove.getDocuments() == null || appToRemove.getDocuments().isEmpty())) {
+                    saved.setVisaApplication(null);
+                    visaApplicationRepository.delete(appToRemove);
+                }
             }
         }
 
@@ -404,6 +439,7 @@ public class BookingServiceImpl implements BookingService {
         }
 
         // LỖI-06: Bảo toàn số tiền khách đã thực thanh toán/đặt cọc trước khi chuyển trạng thái CANCELLED
+        BookingStatus previousStatus = booking.getStatus();
         Payment payment = paymentRepository.findByBookingId(booking.getId()).orElse(booking.getPayment());
         BigDecimal effectivePaid = BookingFinancialUtils.getEffectivePaidAmount(booking, payment);
         BigDecimal currentRefunded = BookingFinancialUtils.getEffectiveRefundedAmount(booking);
@@ -419,8 +455,23 @@ public class BookingServiceImpl implements BookingService {
                     : "Khách hàng hủy đơn chờ thanh toán");
         }
 
+        // P1-11: Dọn hồ sơ Visa rỗng nếu đơn bị hủy khi chưa thanh toán
+        if (previousStatus == BookingStatus.PENDING) {
+            VisaApplication visaApp = booking.getVisaApplication();
+            if (visaApp != null && visaApp.getStatus() == VisaApplicationStatus.PENDING_DOCS
+                    && (visaApp.getDocuments() == null || visaApp.getDocuments().isEmpty())) {
+                booking.setVisaApplication(null);
+            }
+        }
+
         Booking updated = bookingRepository.save(booking);
         restoreBookingSeats(updated);
+        PaymentServiceImpl.evictPaymentCache(updated.getBookingCode());
+
+        // P1-04: Hoàn trả lượt dùng Voucher nếu hủy đơn PENDING chưa thanh toán
+        if (previousStatus == BookingStatus.PENDING && updated.getVoucherCode() != null && !updated.getVoucherCode().isBlank()) {
+            voucherService.decrementUsedCount(updated.getVoucherCode());
+        }
 
         // LỖI-07: Chỉ gửi email xác nhận hủy đơn cho các đơn đã phát sinh thanh toán/đặt cọc (tránh spam với đơn PENDING chưa trả tiền)
         if (effectivePaid.compareTo(BigDecimal.ZERO) > 0) {
@@ -518,6 +569,7 @@ public class BookingServiceImpl implements BookingService {
         }
 
         Booking updated = bookingRepository.save(booking);
+        PaymentServiceImpl.evictPaymentCache(updated.getBookingCode());
 
         // LỖI-07: Gửi email xác nhận hoàn tiền cho khách hàng
         initializeBookingAssociations(updated);
@@ -639,6 +691,10 @@ public class BookingServiceImpl implements BookingService {
 
         if (status == BookingStatus.CANCELLED && previous != BookingStatus.CANCELLED && previous != BookingStatus.REFUNDED) {
             restoreBookingSeats(updated);
+            PaymentServiceImpl.evictPaymentCache(updated.getBookingCode());
+            if (previous == BookingStatus.PENDING && updated.getVoucherCode() != null && !updated.getVoucherCode().isBlank()) {
+                voucherService.decrementUsedCount(updated.getVoucherCode());
+            }
             initializeBookingAssociations(updated);
             emailService.sendBookingCancellationOrRefundEmail(
                     updated,
@@ -691,8 +747,14 @@ public class BookingServiceImpl implements BookingService {
             schedule = tourScheduleRepository.findFirstByTourIdAndStartDate(
                     booking.getTour().getId(), booking.getDepartureDate()).orElse(null);
         }
-        if (schedule != null && schedule.getBookedCount() != null) {
-            schedule.setBookedCount(Math.max(0, schedule.getBookedCount() - guests));
+        int singleRooms = booking.getSingleRoomCount() != null ? booking.getSingleRoomCount() : 0;
+        if (schedule != null) {
+            if (schedule.getBookedCount() != null) {
+                schedule.setBookedCount(Math.max(0, schedule.getBookedCount() - guests));
+            }
+            if (singleRooms > 0 && schedule.getBookedSingleRooms() != null) {
+                schedule.setBookedSingleRooms(Math.max(0, schedule.getBookedSingleRooms() - singleRooms));
+            }
             tourScheduleRepository.save(schedule);
         }
     }
@@ -760,8 +822,12 @@ public class BookingServiceImpl implements BookingService {
                 .contactEmail(b.getContactEmail())
                 .contactPhone(b.getContactPhone())
                 .singleRoomSurcharge(b.getSingleRoomSurcharge())
+                .singleRoomCount(b.getSingleRoomCount() != null ? b.getSingleRoomCount() : 0)
                 .singleRoomSurchargeAmount(b.getSingleRoomSurchargeAmount())
                 .roomAllocation(b.getRoomAllocation())
+                .holdExpiresAt(b.getHoldExpiresAt() != null
+                        ? b.getHoldExpiresAt()
+                        : (b.getCreatedAt() != null ? b.getCreatedAt().plusMinutes(3) : null))
                 .isDeposit(b.getIsDeposit())
                 .depositAmount(b.getDepositAmount())
                 .remainingAmount(b.getRemainingAmount())
@@ -787,6 +853,12 @@ public class BookingServiceImpl implements BookingService {
     @Override
     @Transactional
     public String resendETicket(String bookingCode, String targetEmail) {
+        return resendETicket(bookingCode, targetEmail, null);
+    }
+
+    @Override
+    @Transactional
+    public String resendETicket(String bookingCode, String targetEmail, String actorEmail) {
         if (bookingCode == null || bookingCode.isBlank()) {
             throw new BadRequestException("Mã vé / đơn hàng không hợp lệ");
         }
@@ -801,9 +873,17 @@ public class BookingServiceImpl implements BookingService {
             throw new BadRequestException("Đơn hàng đã hủy hoặc đã hoàn tiền, không thể gửi lại vé điện tử E-Ticket.");
         }
 
-        if (targetEmail != null && targetEmail.contains("@")) {
-            booking.setContactEmail(targetEmail.trim());
-            bookingRepository.save(booking);
+        // P0-04: Chỉ cho phép cập nhật contactEmail khi đã xác thực đúng chủ đơn hoặc Admin
+        if (targetEmail != null && targetEmail.contains("@") && actorEmail != null && !actorEmail.isBlank()) {
+            boolean isOwner = booking.getUser() != null && booking.getUser().getEmail() != null
+                    && booking.getUser().getEmail().equalsIgnoreCase(actorEmail);
+            boolean isAdmin = userRepository.findByEmail(actorEmail)
+                    .map(u -> hasRole(u, RoleEnum.ROLE_ADMIN))
+                    .orElse(false);
+            if (isOwner || isAdmin) {
+                booking.setContactEmail(targetEmail.trim());
+                bookingRepository.save(booking);
+            }
         }
 
         try {
