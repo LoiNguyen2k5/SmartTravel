@@ -327,7 +327,8 @@ function resolveDepartureCode(departureLocation?: string, mode?: TourTransportMo
 
 export function getTourTransportInfo(tour: Partial<Tour>): TourTransportInfo {
   const combinedText = `${tour.title || ''} ${tour.destinationName || ''} ${tour.tourCode || ''} ${tour.includedServices || ''}`;
-  const isInternational = tour.category === 'NUOC_NGOAI' || Boolean(tour.requiresVisa);
+  const isInternationalByKeyword = /nhật bản|tokyo|phú sĩ|narita|hàn quốc|seoul|nami|incheon|thái lan|bangkok|pattaya|singapore|malaysia|bali|indonesia|trung quốc|thượng hải|ô trấn|phượng hoàng|ân thi|lệ giang|đài loan|châu âu|úc|mỹ/i.test(combinedText);
+  const isInternational = tour.category === 'NUOC_NGOAI' || Boolean(tour.requiresVisa) || isInternationalByKeyword;
   const mentionsFlight = /máy bay|bay khứ hồi|chuyến bay|flight|vietnam airlines|vietjet/i.test(combinedText);
 
   let matchedRoute: PresetRoute | undefined;

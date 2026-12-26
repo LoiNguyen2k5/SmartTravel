@@ -51,6 +51,8 @@ export interface Booking {
   singleRoomSurchargeAmount?: number;
   roomAllocation?: string;
   holdExpiresAt?: string;
+  holdExpiresAtEpochMs?: number;
+  remainingHoldSeconds?: number;
   createdAt: string;
 }
 

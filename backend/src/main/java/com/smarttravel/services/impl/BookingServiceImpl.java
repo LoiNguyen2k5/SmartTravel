@@ -794,6 +794,18 @@ public class BookingServiceImpl implements BookingService {
         BigDecimal effectivePaid = BookingFinancialUtils.getEffectivePaidAmount(b);
         BigDecimal effectiveRefunded = BookingFinancialUtils.getEffectiveRefundedAmount(b);
 
+        LocalDateTime effectiveHoldExpiresAt = b.getHoldExpiresAt() != null
+                ? b.getHoldExpiresAt()
+                : (b.getCreatedAt() != null ? b.getCreatedAt().plusMinutes(3) : null);
+        Long holdExpiresAtEpochMs = effectiveHoldExpiresAt != null
+                ? effectiveHoldExpiresAt.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+                : null;
+        Long remainingHoldSeconds = null;
+        if (b.getStatus() == BookingStatus.PENDING && effectiveHoldExpiresAt != null) {
+            long secs = java.time.Duration.between(LocalDateTime.now(), effectiveHoldExpiresAt).getSeconds();
+            remainingHoldSeconds = Math.max(0L, secs);
+        }
+
         return BookingResponse.builder()
                 .id(b.getId())
                 .bookingCode(b.getBookingCode())
@@ -825,9 +837,9 @@ public class BookingServiceImpl implements BookingService {
                 .singleRoomCount(b.getSingleRoomCount() != null ? b.getSingleRoomCount() : 0)
                 .singleRoomSurchargeAmount(b.getSingleRoomSurchargeAmount())
                 .roomAllocation(b.getRoomAllocation())
-                .holdExpiresAt(b.getHoldExpiresAt() != null
-                        ? b.getHoldExpiresAt()
-                        : (b.getCreatedAt() != null ? b.getCreatedAt().plusMinutes(3) : null))
+                .holdExpiresAt(effectiveHoldExpiresAt)
+                .holdExpiresAtEpochMs(holdExpiresAtEpochMs)
+                .remainingHoldSeconds(remainingHoldSeconds)
                 .isDeposit(b.getIsDeposit())
                 .depositAmount(b.getDepositAmount())
                 .remainingAmount(b.getRemainingAmount())

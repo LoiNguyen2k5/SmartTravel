@@ -475,6 +475,10 @@ class BookingAndScheduleLifecycleTest {
         assertEquals(0, new BigDecimal("2085000").compareTo(resp.getDepositAmount()));
         assertEquals(1, resp.getSingleRoomCount());
         assertNotNull(resp.getHoldExpiresAt());
+        assertNotNull(resp.getHoldExpiresAtEpochMs());
+        assertTrue(resp.getHoldExpiresAtEpochMs() > System.currentTimeMillis());
+        assertNotNull(resp.getRemainingHoldSeconds());
+        assertTrue(resp.getRemainingHoldSeconds() >= 170 && resp.getRemainingHoldSeconds() <= 180);
         assertEquals(2, openSchedule.getBookedSingleRooms());
 
         // P1-10 (PA 2): Quỹ phòng đơn đã đạt 2/2 -> đặt thêm phòng đơn phải bị chặn

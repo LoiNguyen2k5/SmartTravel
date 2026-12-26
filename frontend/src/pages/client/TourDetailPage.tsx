@@ -2079,7 +2079,7 @@ export const TourDetailPage: React.FC = () => {
                 </div>
                 {singleRoomRequired && (
                   <div className="flex justify-between text-amber-800 font-medium">
-                    <span>Phụ thu phòng đơn ({adults} phòng):</span>
+                    <span>Phụ thu phòng đơn ({effectiveSingleRoomCount} phòng):</span>
                     <span>+{singleRoomSurchargeTotal.toLocaleString('vi-VN')} đ</span>
                   </div>
                 )}

@@ -76,6 +76,7 @@ export const BookingHistoryPage: React.FC = () => {
 
   // P1-09: Tick mỗi giây để hiển thị đồng hồ giữ chỗ 3 phút cho các đơn PENDING
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  const [bookingsFetchedAtMs, setBookingsFetchedAtMs] = useState<number>(() => Date.now());
   const hasPendingBooking = useMemo(() => bookings.some((b) => b.status === 'PENDING'), [bookings]);
 
   useEffect(() => {
@@ -85,6 +86,13 @@ export const BookingHistoryPage: React.FC = () => {
   }, [hasPendingBooking]);
 
   const getPendingRemainingSeconds = (b: Booking): number => {
+    if (b.holdExpiresAtEpochMs != null && Number.isFinite(b.holdExpiresAtEpochMs)) {
+      return Math.max(0, Math.floor((b.holdExpiresAtEpochMs - nowTick) / 1000));
+    }
+    if (b.remainingHoldSeconds != null && Number.isFinite(b.remainingHoldSeconds)) {
+      const elapsedSec = Math.max(0, Math.floor((nowTick - bookingsFetchedAtMs) / 1000));
+      return Math.max(0, Math.floor(b.remainingHoldSeconds) - elapsedSec);
+    }
     if (b.holdExpiresAt) {
       const exp = new Date(b.holdExpiresAt).getTime();
       if (!Number.isNaN(exp)) return Math.max(0, Math.floor((exp - nowTick) / 1000));
@@ -149,6 +157,7 @@ export const BookingHistoryPage: React.FC = () => {
       const serverList: Booking[] = res.success && Array.isArray(res.data) ? res.data : [];
       // Loại bỏ mọi đơn đã ẩn mềm phòng trường hợp dữ liệu cache
       const visibleList = serverList.filter((b) => !b.hiddenByCustomer);
+      setBookingsFetchedAtMs(Date.now());
       setBookings(visibleList);
     } catch (err: any) {
       console.error('Lỗi tải lịch sử đặt tour:', err);

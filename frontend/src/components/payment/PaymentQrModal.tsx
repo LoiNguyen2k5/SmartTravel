@@ -68,6 +68,12 @@ export const PaymentQrModal: React.FC<PaymentQrModalProps> = ({
 
   const computeInitialRemainingSeconds = () => {
     if (isRemainingPayment) return 180;
+    if (booking?.holdExpiresAtEpochMs != null && Number.isFinite(booking.holdExpiresAtEpochMs)) {
+      return Math.max(0, Math.floor((booking.holdExpiresAtEpochMs - Date.now()) / 1000));
+    }
+    if (booking?.remainingHoldSeconds != null && Number.isFinite(booking.remainingHoldSeconds)) {
+      return Math.max(0, Math.floor(booking.remainingHoldSeconds));
+    }
     if (booking?.holdExpiresAt) {
       const expMs = new Date(booking.holdExpiresAt).getTime();
       if (!Number.isNaN(expMs)) {
@@ -114,7 +120,11 @@ export const PaymentQrModal: React.FC<PaymentQrModalProps> = ({
     }
 
     const timer = setInterval(() => {
-      if (!isRemainingPayment && (booking?.holdExpiresAt || booking?.createdAt)) {
+      if (!isRemainingPayment && booking?.holdExpiresAtEpochMs != null && Number.isFinite(booking.holdExpiresAtEpochMs)) {
+        setTimeLeft(Math.max(0, Math.floor((booking.holdExpiresAtEpochMs - Date.now()) / 1000)));
+      } else if (!isRemainingPayment && booking?.remainingHoldSeconds != null && Number.isFinite(booking.remainingHoldSeconds)) {
+        setTimeLeft((prev) => (prev > 0 ? prev - 1 : 0));
+      } else if (!isRemainingPayment && (booking?.holdExpiresAt || booking?.createdAt)) {
         setTimeLeft(computeInitialRemainingSeconds());
       } else {
         setTimeLeft((prev) => (prev > 0 ? prev - 1 : 0));

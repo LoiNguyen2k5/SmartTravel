@@ -47,6 +47,8 @@ public class BookingResponse {
     private BigDecimal singleRoomSurchargeAmount;
     private String roomAllocation;
     private LocalDateTime holdExpiresAt;
+    private Long holdExpiresAtEpochMs;
+    private Long remainingHoldSeconds;
     private Long vendorId;
     private String vendorName;
     private String qrCodeUrl;
