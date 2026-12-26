@@ -19,6 +19,9 @@ public interface PaymentService {
         return payRemainingAmount(bookingCode);
     }
     byte[] getInvoicePdf(String bookingCode);
+    default byte[] getInvoicePdf(String bookingCode, String actorEmail) {
+        return getInvoicePdf(bookingCode);
+    }
     String resendInvoiceEmail(String bookingCode, String targetEmail);
     default String resendInvoiceEmail(String bookingCode, String targetEmail, String actorEmail) {
         return resendInvoiceEmail(bookingCode, targetEmail);

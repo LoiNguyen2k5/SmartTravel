@@ -873,14 +873,20 @@ public class BookingServiceImpl implements BookingService {
             throw new BadRequestException("Đơn hàng đã hủy hoặc đã hoàn tiền, không thể gửi lại vé điện tử E-Ticket.");
         }
 
-        // P0-04: Chỉ cho phép cập nhật contactEmail khi đã xác thực đúng chủ đơn hoặc Admin
-        if (targetEmail != null && targetEmail.contains("@") && actorEmail != null && !actorEmail.isBlank()) {
+        // P0-04: Chỉ chủ đơn, đại lý phụ trách tour hoặc Admin mới được gửi lại vé điện tử / cập nhật contactEmail
+        if (actorEmail != null && !actorEmail.isBlank()) {
             boolean isOwner = booking.getUser() != null && booking.getUser().getEmail() != null
                     && booking.getUser().getEmail().equalsIgnoreCase(actorEmail);
+            boolean isTourVendor = booking.getTour() != null && booking.getTour().getVendor() != null
+                    && booking.getTour().getVendor().getEmail() != null
+                    && booking.getTour().getVendor().getEmail().equalsIgnoreCase(actorEmail);
             boolean isAdmin = userRepository.findByEmail(actorEmail)
                     .map(u -> hasRole(u, RoleEnum.ROLE_ADMIN))
                     .orElse(false);
-            if (isOwner || isAdmin) {
+            if (!isOwner && !isTourVendor && !isAdmin) {
+                throw new ForbiddenException("Bạn không có quyền gửi lại vé điện tử cho đơn đặt tour của người dùng khác.");
+            }
+            if (targetEmail != null && targetEmail.contains("@")) {
                 booking.setContactEmail(targetEmail.trim());
                 bookingRepository.save(booking);
             }

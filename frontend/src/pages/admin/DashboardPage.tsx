@@ -98,8 +98,13 @@ export const DashboardPage: React.FC = () => {
   }, 3000);
 
   // ── Tính toán tài chính đồng bộ Single Source of Truth từ Backend (10% hoa hồng + 1.5% phí cổng = 88.5% thực nhận Vendor) ──
-  const commissionRate = stats?.defaultCommissionRate ?? PLATFORM_COMMISSION;
-  const gatewayFeeRate = stats?.defaultGatewayFeeRate ?? GATEWAY_FEE;
+  // Backend trả defaultCommissionRate/defaultGatewayFeeRate theo đơn vị % (10.0 / 1.5) -> chuẩn hóa về thập phân (0.10 / 0.015)
+  const commissionRate = stats?.defaultCommissionRate != null
+    ? (stats.defaultCommissionRate > 1 ? stats.defaultCommissionRate / 100 : stats.defaultCommissionRate)
+    : PLATFORM_COMMISSION;
+  const gatewayFeeRate = stats?.defaultGatewayFeeRate != null
+    ? (stats.defaultGatewayFeeRate > 1 ? stats.defaultGatewayFeeRate / 100 : stats.defaultGatewayFeeRate)
+    : GATEWAY_FEE;
   const grossRevenue = stats?.totalGrossRevenue || 0;
   const platformCommission = stats?.totalPlatformCommission ?? (grossRevenue * commissionRate);
   const gatewayFeeTotal = stats?.totalGatewayFee ?? (grossRevenue * gatewayFeeRate);

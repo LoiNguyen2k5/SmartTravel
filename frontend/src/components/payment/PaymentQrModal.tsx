@@ -193,46 +193,7 @@ export const PaymentQrModal: React.FC<PaymentQrModalProps> = ({
     try {
       setIsProcessing(true);
       if (isRemainingPayment) {
-        try {
-          await paymentService.payRemainingAmount(booking.bookingCode);
-        } catch (payErr: any) {
-          if (payErr?.response?.status === 404 || payErr?.status === 404) {
-            try {
-              const { bookingService } = await import('../../services/bookingService');
-              const rawDate =
-                booking.departureDate ||
-                new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0];
-              let chosenDate = rawDate;
-              if (rawDate.includes('-')) {
-                const parts = rawDate.split('-');
-                if (parts[0].length === 2 && parts[2].length === 4) {
-                  chosenDate = `${parts[2]}-${parts[1]}-${parts[0]}`;
-                }
-              }
-              await bookingService.createBooking({
-                tourId: booking.tourId,
-                numberOfAdults: booking.numberOfAdults || 1,
-                numberOfChildren: booking.numberOfChildren || 0,
-                contactName: booking.contactName,
-                contactEmail: booking.contactEmail,
-                contactPhone: booking.contactPhone,
-                departureDate: chosenDate,
-                bookingCode: booking.bookingCode,
-                status: 'DEPOSITED',
-                isDeposit: true,
-                depositAmount: booking.depositAmount || Math.round(booking.totalPrice * 0.3),
-                remainingAmount:
-                  booking.remainingAmount ||
-                  booking.totalPrice - Math.round(booking.totalPrice * 0.3),
-              });
-              await paymentService.payRemainingAmount(booking.bookingCode);
-            } catch (syncErr) {
-              console.error('Lỗi đồng bộ cọc trước khi tất toán:', syncErr);
-            }
-          } else {
-            throw payErr;
-          }
-        }
+        await paymentService.payRemainingAmount(booking.bookingCode);
       } else {
         await paymentService.markBookingPaid(booking.bookingCode);
       }

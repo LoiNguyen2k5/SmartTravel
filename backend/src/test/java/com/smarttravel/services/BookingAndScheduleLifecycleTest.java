@@ -522,4 +522,44 @@ class BookingAndScheduleLifecycleTest {
         assertEquals(99L, saved.getId());
         assertEquals(5, saved.getRating());
     }
+
+    @Test
+    void resendETicket_enforcesOwnerVendorOrAdminAuthorization() {
+        User admin = User.builder()
+                .email("admin@test.com")
+                .fullName("Admin")
+                .roles(Set.of(new Role(3L, RoleEnum.ROLE_ADMIN)))
+                .build();
+        admin.setId(30L);
+
+        Booking paidBooking = Booking.builder()
+                .bookingCode("BK-ETK01")
+                .user(customer)
+                .tour(domesticTour)
+                .tourSchedule(openSchedule)
+                .contactEmail("cust@test.com")
+                .status(BookingStatus.PAID)
+                .build();
+        paidBooking.setId(77L);
+
+        when(bookingRepository.findByBookingCode("BK-ETK01")).thenReturn(Optional.of(paidBooking));
+        when(userRepository.findByEmail("vendorB@test.com")).thenReturn(Optional.of(vendorB));
+        when(userRepository.findByEmail("cust@test.com")).thenReturn(Optional.of(customer));
+        when(userRepository.findByEmail("vendorA@test.com")).thenReturn(Optional.of(vendorA));
+        when(userRepository.findByEmail("admin@test.com")).thenReturn(Optional.of(admin));
+        when(bookingRepository.save(any(Booking.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(paymentRepository.findByBookingId(77L)).thenReturn(Optional.empty());
+        when(emailService.isEmailUnconfigured()).thenReturn(false);
+
+        // Unauthorized user/vendor blocked and contactEmail remains intact
+        assertThrows(ForbiddenException.class,
+                () -> bookingService.resendETicket("BK-ETK01", "attacker@evil.test", "vendorB@test.com"));
+        assertEquals("cust@test.com", paidBooking.getContactEmail());
+
+        // Owner, tour's vendor, and admin are allowed
+        String ownerMsg = bookingService.resendETicket("BK-ETK01", "cust-new@test.com", "cust@test.com");
+        assertTrue(ownerMsg.contains("cust-new@test.com"));
+        assertTrue(bookingService.resendETicket("BK-ETK01", null, "vendorA@test.com").contains("cust-new@test.com"));
+        assertTrue(bookingService.resendETicket("BK-ETK01", null, "admin@test.com").contains("cust-new@test.com"));
+    }
 }

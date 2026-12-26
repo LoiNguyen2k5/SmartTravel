@@ -1423,15 +1423,35 @@ public class PaymentServiceImpl implements PaymentService {
 
 
 
+    private void assertBookingAccess(Booking booking, String actorEmail, String errorMsg) {
+        if (actorEmail == null || actorEmail.isBlank()) {
+            return;
+        }
+        boolean isOwner = booking.getUser() != null && booking.getUser().getEmail() != null
+                && booking.getUser().getEmail().equalsIgnoreCase(actorEmail);
+        boolean isTourVendor = booking.getTour() != null && booking.getTour().getVendor() != null
+                && booking.getTour().getVendor().getEmail() != null
+                && booking.getTour().getVendor().getEmail().equalsIgnoreCase(actorEmail);
+        if (isOwner || isTourVendor) {
+            return;
+        }
+        boolean isAdmin = userRepository.findByEmail(actorEmail)
+                .map(u -> u.getRoles() != null && u.getRoles().stream().anyMatch(r -> r.getName() == RoleEnum.ROLE_ADMIN))
+                .orElse(false);
+        if (!isAdmin) {
+            throw new ForbiddenException(errorMsg);
+        }
+    }
+
     @Override
-
-
-
     @Transactional(readOnly = true)
-
-
-
     public byte[] getInvoicePdf(String bookingCode) {
+        return getInvoicePdf(bookingCode, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public byte[] getInvoicePdf(String bookingCode, String actorEmail) {
 
 
 
@@ -1458,6 +1478,8 @@ public class PaymentServiceImpl implements PaymentService {
 
         Booking booking = findBookingFlexible(cleanCode)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking", "bookingCode", cleanCode));
+
+        assertBookingAccess(booking, actorEmail, "Bạn không có quyền xem hoặc tải hóa đơn của đơn đặt tour này.");
 
 
 
@@ -1502,17 +1524,11 @@ public class PaymentServiceImpl implements PaymentService {
         Booking booking = findBookingFlexible(cleanCode)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking", "bookingCode", cleanCode));
 
-        // P0-04: Chỉ cho phép đổi contactEmail khi đã xác thực đúng chủ đơn hoặc Admin
+        // P0-04: Chỉ chủ đơn, đại lý phụ trách tour hoặc Admin mới được gửi lại hóa đơn / đổi contactEmail
+        assertBookingAccess(booking, actorEmail, "Bạn không có quyền gửi lại hóa đơn cho đơn đặt tour của người dùng khác.");
         if (targetEmail != null && targetEmail.contains("@") && actorEmail != null && !actorEmail.isBlank()) {
-            boolean isOwner = booking.getUser() != null && booking.getUser().getEmail() != null
-                    && booking.getUser().getEmail().equalsIgnoreCase(actorEmail);
-            boolean isAdmin = userRepository.findByEmail(actorEmail)
-                    .map(u -> u.getRoles() != null && u.getRoles().stream().anyMatch(r -> r.getName() == RoleEnum.ROLE_ADMIN))
-                    .orElse(false);
-            if (isOwner || isAdmin) {
-                booking.setContactEmail(targetEmail.trim());
-                bookingRepository.save(booking);
-            }
+            booking.setContactEmail(targetEmail.trim());
+            bookingRepository.save(booking);
         }
 
         Payment payment = paymentRepository.findByBookingId(booking.getId()).orElse(null);

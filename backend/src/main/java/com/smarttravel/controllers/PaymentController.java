@@ -151,12 +151,12 @@ public class PaymentController {
 
 
     @GetMapping("/{bookingCode}/invoice")
-
     @Operation(summary = "Xuất và tải về Hóa đơn điện tử dạng PDF theo mã đơn hàng")
-
-    public ResponseEntity<byte[]> getInvoicePdf(@PathVariable String bookingCode) {
-
-        byte[] pdfBytes = paymentService.getInvoicePdf(bookingCode);
+    public ResponseEntity<byte[]> getInvoicePdf(
+            @PathVariable String bookingCode,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        String actorEmail = userDetails != null ? userDetails.getUsername() : null;
+        byte[] pdfBytes = paymentService.getInvoicePdf(bookingCode, actorEmail);
 
         HttpHeaders headers = new HttpHeaders();
 
