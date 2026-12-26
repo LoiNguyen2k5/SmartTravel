@@ -72,7 +72,7 @@ class PaymentServiceTest {
         ReflectionTestUtils.setField(vnPayConfig, "vnp_Url", "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html");
         ReflectionTestUtils.setField(vnPayConfig, "vnp_ReturnUrl", "https://smart-travel-tan.vercel.app/payment-result");
         ReflectionTestUtils.setField(vnPayConfig, "vnp_TmnCode", "DEMO1234");
-        ReflectionTestUtils.setField(vnPayConfig, "vnp_HashSecret", "TEST_VNPAY_SECRET_KEY_123456");
+        ReflectionTestUtils.setField(vnPayConfig, "vnp_HashSecret", "testsecret");
 
         paymentService = new PaymentServiceImpl(
                 paymentRepository,
