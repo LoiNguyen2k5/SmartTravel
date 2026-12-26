@@ -1,6 +1,6 @@
 # TÀI LIỆU QUY ƯỚC MÃ NGUỒN (CODING CONVENTION) — DỰ ÁN SMARTTRAVEL
 
-- **Đề tài:** Xây dựng nền tảng du lịch trực tuyến thông minh (SmartTravel) tích hợp Trí tuệ nhân tạo
+- **Đề tài:** Thiết kế và xây dựng hệ thống website BookingTour Smart Travel
 - **Nhóm thực hiện:** Nguyễn Bảo Lợi (MSSV: 23110256 — Nhóm trưởng), Nguyễn Duy Quang (MSSV: 23110290)
 - **Giảng viên hướng dẫn:** ThS. Nguyễn Trần Thi Văn
 - **Kho mã nguồn:** `https://github.com/LoiNguyen2k5/SmartTravel`
