@@ -43,7 +43,7 @@ Tài liệu này tổng hợp các quy tắc viết mã mà hai thành viên nh�
 
 ### 3.1. Kiến trúc phân tầng và tổ chức gói (`com.smarttravel`)
 
-Mã nguồn Backend (181 tệp chính + 6 tệp test) tuân thủ nghiêm ngặt kiến trúc phân tầng (**Layered Architecture**), không gọi vượt tầng:
+Mã nguồn Backend (181 tệp chính + 11 tệp kiểm thử với 47/47 Unit Test PASS; độ phủ JaCoCo 62,00% toàn Backend và 71,35% tầng `services.impl`) tuân thủ nghiêm ngặt kiến trúc phân tầng (**Layered Architecture**), không gọi vượt tầng:
 
 | Gói (Package) | Vai trò và quy tắc bắt buộc | Ví dụ thực tế trong dự án |
 |---|---|---|
@@ -163,7 +163,7 @@ Mã nguồn Backend (181 tệp chính + 6 tệp test) tuân thủ nghiêm ngặt
 | `perf` | Tối ưu hiệu năng | `perf(tours): eliminate N+1 query with EntityGraph` |
 | `merge` | Tích hợp nhánh tính năng/sửa lỗi vào `main` | `merge: integrate LOI-01..07 fixes from fix/booking-visa-ledger-pdf-email` |
 
-> **Minh chứng áp dụng thực tế:** Thống kê toàn bộ **88 commit** trên nhánh `main` cho thấy **82/88 commit (93,2%)** tuân thủ đúng quy ước tiền tố (`feat`: 31, `fix`: 31, `merge`: 6, `style`: 5, `chore`: 5, `ci`: 2, `test`: 1, `perf`: 1; 6 commit còn lại là các commit khởi tạo đầu kỳ và merge tự động của Git).
+> **Minh chứng áp dụng thực tế:** Thống kê toàn bộ **95 commit** trên nhánh `main` (đến commit `77a684e` ngày 26/12/2026) cho thấy **89/95 commit (93,7%)** tuân thủ quy ước tiền tố (`fix`: 34, `feat`: 32, `chore`: 6, `merge`: 6, `style`: 5, `test`: 3, `ci`: 2, `perf`: 1; nếu không tính 6 commit tiền tố `merge:` theo chuẩn Conventional Commits nghiêm ngặt là **83/95 commit — 87,4%**; 6 commit còn lại là các commit khởi tạo đầu kỳ và merge tự động của Git).
 
 ### 7.2. Quy ước đặt tên nhánh và Quy trình Merge
 
